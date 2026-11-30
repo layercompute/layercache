@@ -449,6 +449,12 @@ func (server *Server) currentTeamToken() string {
 	return server.teamToken
 }
 
+const (
+	turboArtifactRoute = "/v8/artifacts/{hash}"
+	turboEventsRoute   = "POST /v8/artifacts/events"
+	turboReportRoute   = "POST /v1/reports/turbo"
+)
+
 func (server *Server) routes() {
 	server.mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -461,7 +467,7 @@ func (server *Server) routes() {
 	server.mux.Handle("POST /v1/gc", server.requireToken(http.HandlerFunc(server.garbageCollect)))
 	server.mux.Handle("GET /v1/reports", server.requireToken(http.HandlerFunc(server.periodReport)))
 	server.mux.Handle("GET /v1/reports/{runID}", server.requireToken(http.HandlerFunc(server.runReport)))
-	server.mux.Handle("POST /v1/reports/turbo", server.requireToken(http.HandlerFunc(server.reconcileTurboReport)))
+	server.mux.Handle(turboReportRoute, server.requireToken(http.HandlerFunc(server.reconcileTurboReport)))
 	server.mux.Handle("POST "+measurement.NativePath, server.nativeReportAccess(http.HandlerFunc(server.recordNativeReport)))
 	server.mux.Handle("POST "+measurement.OperationPath, server.nativeReportAccess(http.HandlerFunc(server.recordOperationReport)))
 	server.executionRoutes()
@@ -469,8 +475,8 @@ func (server *Server) routes() {
 	server.cloudRoutes()
 	server.retainedRoutes()
 	server.mux.Handle("GET /v8/artifacts/status", server.requireToken(http.HandlerFunc(server.turboStatus)))
-	server.mux.Handle("POST /v8/artifacts/events", server.requireToken(http.HandlerFunc(server.turboEvents)))
-	server.mux.Handle("/v8/artifacts/{hash}", server.requireToken(http.HandlerFunc(server.turboArtifact)))
+	server.mux.Handle(turboEventsRoute, server.requireToken(http.HandlerFunc(server.turboEvents)))
+	server.mux.Handle(turboArtifactRoute, server.requireToken(http.HandlerFunc(server.turboArtifact)))
 	server.turboTransferRoutes()
 	server.mux.Handle("/v1/cache/{hash}", server.requireNxToken(http.HandlerFunc(server.nxArtifact)))
 	server.mux.Handle("/v1/gradle-cache/{hash}", server.requireGradleToken(http.HandlerFunc(server.gradleArtifact)))
@@ -737,6 +743,12 @@ func (server *Server) putTurbo(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if errors.Is(err, artifact.ErrQuota) {
+		if body, ok := request.Context().Value(poolAdmissionContextKey{}).(*poolAdmissionBody); ok && body.denial != "" {
+			// Cloud blob staging may return plain ErrQuota for a streaming denial.
+			telemetry.MarkStorageDenial(writer, body.denial)
+		} else if server.config.Role == "team" && !errors.Is(err, artifact.ErrMinFreeSpace) && !errors.Is(err, artifact.ErrStagingQuota) {
+			telemetry.MarkStorageDenial(writer, telemetry.StorageDenialProjectQuota)
+		}
 		writeJSON(writer, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
 		return
 	}

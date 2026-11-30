@@ -575,7 +575,7 @@ bin/layercache bypass --clear --json
 - Layer Cache can delegate an explicit BuildKit login to Docker without retaining the password. Docker may keep reversible registry auth in `config.json` when no external credential helper is configured. Protect Docker's configuration directory and manage credential-helper lifecycle outside Layer Cache.
 - Cache reuse is only as correct as the upstream native key. Incomplete Turbo inputs, overly broad Actions restore keys, or mutable Docker inputs can still produce incorrect builds.
 
-Set standard `OTEL_EXPORTER_OTLP_ENDPOINT` or signal-specific OTLP/HTTP endpoints to export bounded HTTP traces and metrics. Telemetry records static route templates, normalized methods/statuses, role, integration, and timing only. It excludes request targets, queries, headers, bodies, cache keys, paths, environment values, and secrets. Product-owned ROI events remain in PostgreSQL or SQLite independently of OpenTelemetry.
+Set standard `OTEL_EXPORTER_OTLP_ENDPOINT` or signal-specific OTLP/HTTP endpoints to export bounded HTTP traces and metrics. Telemetry records static route templates, normalized methods and statuses, role, integration, and timing. Storage refusals can include `layercache.storage_denial_reason` with one of `host_reserve`, `pool_reserve`, `probe_failed`, or `project_quota`. Gateway refusals for Turbo saves and savings reports retain their static routes. Telemetry excludes request targets, queries, headers, bodies, cache keys, paths, environment values, and secrets. Product-owned ROI events remain in PostgreSQL or SQLite independently of OpenTelemetry.
 
 ## Platforms and CI
 

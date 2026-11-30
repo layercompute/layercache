@@ -543,6 +543,12 @@ records the proposal; implementation and actual-device savings remain open.
   persistent storage pools and enforce plan capacity/admission independently
   of Local Cache size. Separate operator-provisioned beta access from public
   signup, paid entitlement/billing and launched self-serve claims.
+  November 30, LayerCache cloud/observability owns explaining the HTTP 507
+  refusals reported for Turbo saves and savings reports. The
+  [gateway OTLP test](internal/server/project_gateway_telemetry_test.go)
+  verifies static route and method, bounded host reserve, pool reserve, probe
+  failure and project quota reasons, and exclusion of private request data.
+  Confirm these reasons reach the hosted collector after deployment.
   November 17 reliability slice is source-qualified in
   [`d9c23bf`](https://github.com/layercompute/layercache/commit/d9c23bf56fc444e46c3f1cc9dfd3250011083437).
   Owner: LayerCache cloud/storage. Operator projects can change `minFreeBytes`

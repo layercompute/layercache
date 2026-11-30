@@ -4,11 +4,13 @@ package server
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/layercache/layercache/internal/telemetry"
+	"golang.org/x/sys/unix"
 )
 
 // The filesystem is the physical hard backstop, including databases, unknown
@@ -97,21 +99,27 @@ func (p StoragePoolConfig) validate() error {
 	return nil
 }
 
-func (p StoragePoolConfig) admits(bytes int64) bool {
+func (p StoragePoolConfig) admissionDenial(bytes int64) telemetry.StorageDenialReason {
 	if p.Path == "" {
-		return true
+		return ""
 	}
 	_, free, err := poolSpace(p.Path)
-	if err != nil || bytes < 0 || free < p.MinFreeBytes || bytes > free-p.MinFreeBytes {
-		return false
+	if err != nil {
+		return telemetry.StorageDenialProbeFailed
+	}
+	if bytes < 0 || free < p.MinFreeBytes || bytes > free-p.MinFreeBytes {
+		return telemetry.StorageDenialPoolReserve
 	}
 	if p.HostPath != "" {
 		_, free, err = poolSpace(p.HostPath)
-		if err != nil || free < p.HostMinFreeBytes || bytes > free-p.HostMinFreeBytes {
-			return false
+		if err != nil {
+			return telemetry.StorageDenialProbeFailed
+		}
+		if free < p.HostMinFreeBytes || bytes > free-p.HostMinFreeBytes {
+			return telemetry.StorageDenialHostReserve
 		}
 	}
-	return true
+	return ""
 }
 
 func (p StoragePoolConfig) contains(path string) bool {

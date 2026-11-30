@@ -14,12 +14,15 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/layercache/layercache/internal/access"
 	"github.com/layercache/layercache/internal/artifact"
 	"github.com/layercache/layercache/internal/config"
+	"github.com/layercache/layercache/internal/telemetry"
 )
 
 // ProjectGatewayConfig is an explicit project allowlist, not dynamic discovery
@@ -45,9 +48,25 @@ type ProjectGateway struct {
 	projects  map[string]*Server
 	aliases   map[string]*Server
 	registry  *httputil.ReverseProxy
+	telemetry *telemetry.Runtime
 }
 
 var projectAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// Early denials do not reach the project mux. Resolve the known Turbo write
+// routes without dispatching a handler or inspecting request data.
+var gatewayTurboPatterns = []string{
+	turboArtifactRoute, turboReportRoute, turboEventsRoute,
+	turboBeginUploadRoute, turboCommitUploadRoute, turboCompleteReadRoute,
+}
+
+var gatewayTurboRoutes = func() *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, route := range gatewayTurboPatterns {
+		mux.Handle(route, http.NotFoundHandler())
+	}
+	return mux
+}()
 
 func NewProjectGateway(ctx context.Context, cfg ProjectGatewayConfig) (_ *ProjectGateway, err error) {
 	if cfg.PreserveExistingMemberships && cfg.Authority != nil {
@@ -70,6 +89,15 @@ func NewProjectGateway(ctx context.Context, cfg ProjectGatewayConfig) (_ *Projec
 			_ = gateway.Close()
 		}
 	}()
+	telemetryContext, cancelTelemetrySetup := context.WithTimeout(ctx, 5*time.Second)
+	var telemetryErr error
+	gateway.telemetry, telemetryErr = telemetry.NewFromEnvironment(telemetryContext, telemetry.Options{
+		ServiceName: "layercache", Role: "team",
+	})
+	cancelTelemetrySetup()
+	if telemetryErr != nil {
+		log.Print("project gateway OpenTelemetry initialization degraded")
+	}
 	secrets := map[string]bool{}
 	bazelBackends := map[string]bool{}
 	for alias, project := range cfg.Projects {
@@ -171,6 +199,9 @@ func (gateway *ProjectGateway) Close() error {
 	for _, project := range gateway.projects {
 		errs = append(errs, project.Close())
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	errs = append(errs, gateway.telemetry.Shutdown(ctx))
 	return errors.Join(errs...)
 }
 
@@ -237,7 +268,11 @@ func (gateway *ProjectGateway) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	pruning := r.Method == http.MethodPost && r.URL.Path == "/v1/gc"
 	if (r.Method == http.MethodPut || r.Method == http.MethodPost || r.Method == http.MethodPatch) && !strings.HasPrefix(r.URL.Path, "/v1/auth/") && !pruning {
 		requested := max(r.ContentLength, 1<<20)
-		if requested > (1<<62) || !gateway.pool.admits(requested*2) {
+		denial := telemetry.StorageDenialPoolReserve
+		if requested <= 1<<62 {
+			denial = gateway.pool.admissionDenial(requested * 2)
+		}
+		if denial != "" {
 			if r.Method == http.MethodPut && nxArtifactPath(r.URL.Path) {
 				http.Error(w, "cache capacity unavailable", http.StatusForbidden)
 				return
@@ -246,11 +281,13 @@ func (gateway *ProjectGateway) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				http.Error(w, "cache capacity unavailable", http.StatusRequestEntityTooLarge)
 				return
 			}
-			writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": "storage pool has insufficient headroom"})
+			gateway.rejectStorageGrowth(w, r, denial)
 			return
 		}
 		if gateway.pool.Path != "" && r.Body != nil {
-			r.Body = &poolAdmissionBody{ReadCloser: r.Body, pool: gateway.pool}
+			body := &poolAdmissionBody{ReadCloser: r.Body, pool: gateway.pool}
+			r = r.WithContext(context.WithValue(r.Context(), poolAdmissionContextKey{}, body))
+			r.Body = body
 		}
 	}
 	if !canonicalGatewayPath(r.URL.Path) {
@@ -272,13 +309,34 @@ func (gateway *ProjectGateway) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	project.Handler().ServeHTTP(w, r)
 }
 
+func (gateway *ProjectGateway) rejectStorageGrowth(w http.ResponseWriter, r *http.Request, reason telemetry.StorageDenialReason) {
+	gateway.telemetry.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := gatewayTurboRoutes.Handler(r)
+		r.Pattern = ""
+		// ServeMux can return a request-derived path for a redirect.
+		if slices.Contains(gatewayTurboPatterns, pattern) {
+			r.Pattern = pattern
+		}
+		telemetry.MarkStorageDenial(w, reason)
+		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": "storage pool has insufficient headroom"})
+	})).ServeHTTP(w, r)
+}
+
+func (p StoragePoolConfig) admits(bytes int64) bool {
+	return p.admissionDenial(bytes) == ""
+}
+
+type poolAdmissionContextKey struct{}
+
 type poolAdmissionBody struct {
 	io.ReadCloser
-	pool StoragePoolConfig
+	pool   StoragePoolConfig
+	denial telemetry.StorageDenialReason
 }
 
 func (body *poolAdmissionBody) Read(buffer []byte) (int, error) {
-	if !body.pool.admits(int64(len(buffer)) * 2) {
+	if denial := body.pool.admissionDenial(int64(len(buffer)) * 2); denial != "" {
+		body.denial = denial
 		return 0, fmt.Errorf("storage pool has insufficient streaming headroom: %w", artifact.ErrQuota)
 	}
 	return body.ReadCloser.Read(buffer)

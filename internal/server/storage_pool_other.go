@@ -2,7 +2,11 @@
 
 package server
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/layercache/layercache/internal/telemetry"
+)
 
 type StoragePoolConfig struct {
 	Path             string `json:"path"`
@@ -18,7 +22,12 @@ func (p StoragePoolConfig) validate() error {
 	}
 	return nil
 }
-func (p StoragePoolConfig) admits(_ int64) bool    { return p.Path == "" }
+func (p StoragePoolConfig) admissionDenial(_ int64) telemetry.StorageDenialReason {
+	if p.Path != "" {
+		return telemetry.StorageDenialProbeFailed
+	}
+	return ""
+}
 func (p StoragePoolConfig) contains(_ string) bool { return p.Path == "" }
 
 func (p StoragePoolConfig) registryLease() (func(), error)   { return func() {}, nil }

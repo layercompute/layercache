@@ -1,7 +1,7 @@
 // Package telemetry exports bounded, non-sensitive operational telemetry.
 // Product-owned cache outcomes remain in the measurement package; this package
 // deliberately records only static route templates, integration names, status
-// codes, and request timing.
+// codes, request timing, and bounded storage denial categories.
 package telemetry
 
 import (
