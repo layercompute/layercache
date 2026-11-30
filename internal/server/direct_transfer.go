@@ -14,15 +14,22 @@ import (
 	"github.com/layercache/layercache/internal/cloud"
 	"github.com/layercache/layercache/internal/directtransfer"
 	"github.com/layercache/layercache/internal/measurement"
+	"github.com/layercache/layercache/internal/telemetry"
 )
 
 // Direct transfer moves a hosted object's bytes between a LayerCache client and
 // object storage. The gateway still runs every authorization, lookup, quota and
 // commit step; it only stops carrying the bytes.
+const (
+	turboBeginUploadRoute  = "POST /v8/artifacts/{hash}/transfers/upload"
+	turboCommitUploadRoute = "POST /v8/artifacts/{hash}/transfers/{upload}/commit"
+	turboCompleteReadRoute = "POST /v8/artifacts/{hash}/transfers/{lease}/complete"
+)
+
 func (server *Server) turboTransferRoutes() {
-	server.mux.Handle("POST /v8/artifacts/{hash}/transfers/upload", server.requireToken(http.HandlerFunc(server.beginTurboUpload)))
-	server.mux.Handle("POST /v8/artifacts/{hash}/transfers/{upload}/commit", server.requireToken(http.HandlerFunc(server.commitTurboUpload)))
-	server.mux.Handle("POST /v8/artifacts/{hash}/transfers/{lease}/complete", server.requireToken(http.HandlerFunc(server.completeTurboRead)))
+	server.mux.Handle(turboBeginUploadRoute, server.requireToken(http.HandlerFunc(server.beginTurboUpload)))
+	server.mux.Handle(turboCommitUploadRoute, server.requireToken(http.HandlerFunc(server.commitTurboUpload)))
+	server.mux.Handle(turboCompleteReadRoute, server.requireToken(http.HandlerFunc(server.completeTurboRead)))
 }
 
 func (server *Server) hostsDirectTransfer() bool {
@@ -150,6 +157,7 @@ func (server *Server) beginTurboUpload(writer http.ResponseWriter, request *http
 		writeJSON(writer, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 		return
 	case errors.Is(err, artifact.ErrQuota):
+		telemetry.MarkStorageDenial(writer, telemetry.StorageDenialProjectQuota)
 		writeJSON(writer, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
 		return
 	case errors.Is(err, artifact.ErrCorrupt):
@@ -192,6 +200,7 @@ func (server *Server) commitTurboUpload(writer http.ResponseWriter, request *htt
 		writeJSON(writer, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	case errors.Is(err, artifact.ErrQuota):
+		telemetry.MarkStorageDenial(writer, telemetry.StorageDenialProjectQuota)
 		writeJSON(writer, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
 		return
 	case errors.Is(err, artifact.ErrCorrupt):

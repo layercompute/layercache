@@ -72,6 +72,9 @@ func (runtime *Runtime) serveHTTP(writer http.ResponseWriter, request *http.Requ
 			attribute.String("layercache.integration", integration),
 			attribute.String("layercache.role", runtime.role),
 		}
+		if status == http.StatusInsufficientStorage && response.storageDenial != "" {
+			finishedAttributes = append(finishedAttributes, attribute.String("layercache.storage_denial_reason", string(response.storageDenial)))
+		}
 		if runtime.state.Traces {
 			span.SetName(method + " " + route)
 			span.SetAttributes(finishedAttributes...)
@@ -90,9 +93,30 @@ func (runtime *Runtime) serveHTTP(writer http.ResponseWriter, request *http.Requ
 	panicked = false
 }
 
+// StorageDenialReason is a bounded category, independent of the error body.
+type StorageDenialReason string
+
+const (
+	StorageDenialHostReserve  StorageDenialReason = "host_reserve"
+	StorageDenialPoolReserve  StorageDenialReason = "pool_reserve"
+	StorageDenialProbeFailed  StorageDenialReason = "probe_failed"
+	StorageDenialProjectQuota StorageDenialReason = "project_quota"
+)
+
+// MarkStorageDenial labels an instrumented response if its final status is 507.
+func MarkStorageDenial(writer http.ResponseWriter, reason StorageDenialReason) {
+	switch reason {
+	case StorageDenialHostReserve, StorageDenialPoolReserve, StorageDenialProbeFailed, StorageDenialProjectQuota:
+		if recorder, ok := writer.(*responseRecorder); ok {
+			recorder.storageDenial = reason
+		}
+	}
+}
+
 type responseRecorder struct {
 	http.ResponseWriter
-	status int
+	status        int
+	storageDenial StorageDenialReason
 }
 
 func (recorder *responseRecorder) WriteHeader(status int) {
@@ -149,7 +173,7 @@ func normalizedRoute(pattern string) string {
 
 func routeIntegration(route string) string {
 	switch {
-	case strings.Contains(route, "/v8/artifacts"):
+	case strings.Contains(route, "/v8/artifacts"), route == "POST /v1/reports/turbo":
 		return "turbo"
 	case strings.Contains(route, "/v1/cache/"):
 		return "nx"
