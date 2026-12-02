@@ -262,6 +262,13 @@ records the proposal; implementation and actual-device savings remain open.
   per-filesystem accounting, missing-volume refusal and interruption recovery.
   M3: one explicitly configured account-free self-hosted endpoint, with laptop/VM
   producer-consumer qualification, scoped credentials and bounded outage fallback.
+  December 2: the opt-in [Metro VM route](internal/cli/vm_route.go) issues
+  project- and compatibility-scoped credentials for an existing Local Cache
+  over an explicit SSH forward. The
+  [route and renewal checks](docs/personal-storage-design.md#free-oss-ssh-peer-and-vm-access)
+  cover expiry and recovery with a live client. Full Expo reuse across two
+  Linux hosts remains open. Qualify request time and fallback under an
+  interrupted tunnel while two independent worktrees build concurrently.
   Completion requires authorized cross-worktree reuse, scope isolation, concurrent
   single-fetch behavior, corruption/quota/restart/active-reader controls and
   sustained measured internal allocation reduction on a representative workload.

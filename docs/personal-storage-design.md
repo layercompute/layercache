@@ -60,7 +60,7 @@ as described in [Remote reads and direct transfer](#remote-reads-and-direct-tran
 | [Store open](../internal/artifact/store.go) calls `cleanStaging` and `reconcileBlobs` before returning | Establish exclusive pool ownership before opening, including after reconnect |
 | [go.mod](../go.mod) pins `golang.org/x/sys v0.49.0` | Reuse its native clone wrappers when qualifying a later materialization adapter |
 | [storage inspect](../internal/cli/storage.go) inventories explicit paths without opening a store | It proves neither deletion eligibility nor exclusive/reclaimable allocation |
-| [vm-route issue](../internal/cli/vm_route.go) issues short-lived, scoped standalone Turbo/Actions credentials | Useful peer credential seam; it is not host enrollment or instant per-device revocation |
+| [vm-route issue](../internal/cli/vm_route.go) issues short-lived, scoped standalone credentials for Turbo, Actions and opt-in Metro | The operator owns the connection and credential renewal |
 | Gradle/Nx support Local and direct private protocols | Their Local-to-private forwarding remains separate work; Xcode external Swift replay remains unqualified |
 
 The current `artifact.Key` lacks origin/visibility fields because distinct
@@ -269,12 +269,28 @@ protocol through a tunnel or explicitly protected network endpoint. Do not mount
 a remote cache database or invent cross-host SQLite/file synchronization.
 Tailscale/SSH connectivity does not itself authorize project reads or writes.
 
-A later bounded helper may mint capabilities bound to the compatibility ID
-on the remote side using the existing
-[`vm-route issue`](../internal/cli/vm_route.go) model. Keep administrator and
-`LocalToken` secrets on the cache host. Initial support is limited to the
-qualified native integration; it does not imply a generic credential adapter.
-Endpoints have stable authority distinct from a changing tunnel address.
+Run [`vm-route issue`](../internal/cli/vm_route.go) on the cache host to issue
+capabilities bound to the project, compatibility ID and native integration.
+Keep administrator and `LocalToken` secrets on the cache host. Metro requires
+`--integration metro` and an existing Local Cache with Metro enabled. The
+default `all` scope still covers Turbo and Actions. Follow the
+[route-file or environment setup](../README.md#disposable-vm-route) for the
+Metro client.
+
+On December 2, 2026, a disposable Linux Local Cache built from
+[`17f8138`](https://github.com/layercompute/layercache/commit/17f81383044a596e309dd8612c51a7b50ef4cb88)
+accepted a Metro `HttpStore` write and served the same transform over SSH.
+An invalid bearer and a disconnected forward produced cache misses. After the
+one-minute credential expired and the forward reopened, the client skipped
+remote reads and writes until an atomic route-file replacement. The same
+running client then read the warm entry with the renewed credential.
+
+A separate same-host trial ran two independent Expo worktrees against one
+seeded Local Cache. Concurrent iOS bundle requests finished in 18.75 and
+19.25 seconds after a 43.55-second cold seed. Each made 5,378 successful
+cache reads out of 5,675 lookups. Each bundle kept its own checkout paths.
+This measures bundle request time on one Linux host. Whole-app reuse across
+Linux hosts and its transport overhead remain unqualified.
 
 Use explicit deadlines and bounded retries; distinguish unreachable, denied,
 expired, corrupt, missing and incompatible. Native computation proceeds when
