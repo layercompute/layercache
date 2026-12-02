@@ -532,7 +532,8 @@ func TestVMRouteIssuesIntegrationScopedExpiringCredentials(t *testing.T) {
 		t.Fatalf("decode VM route: %v\n%s", err, stdout)
 	}
 	if result.Endpoint != "http://127.0.0.1:7437" || result.Project != cfg.ProjectID ||
-		result.Environment["TURBO_TOKEN"] == "" || result.Environment["ACTIONS_RUNTIME_TOKEN"] == "" {
+		result.Environment["TURBO_TOKEN"] == "" || result.Environment["ACTIONS_RUNTIME_TOKEN"] == "" ||
+		result.Environment["LAYER_CACHE_METRO_TOKEN"] != "" {
 		t.Fatalf("incomplete VM route response: %+v", result)
 	}
 	now := time.Now().UTC()
@@ -549,6 +550,40 @@ func TestVMRouteIssuesIntegrationScopedExpiringCredentials(t *testing.T) {
 		actionsClaims.SourceCommit != sourceCommit ||
 		!turboClaims.Allows(access.CapabilityWrite) || turboClaims.ExpiresAt.After(now.Add(6*time.Minute)) {
 		t.Fatalf("unexpected VM route claims: turbo=%+v actions=%+v", turboClaims, actionsClaims)
+	}
+}
+
+func TestVMRouteIssuesOnlyScopedMetroCredentials(t *testing.T) {
+	configPath, _ := setupLocalConfig(t)
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"vm-route", "issue", "--config", configPath, "--integration", "metro",
+		"--endpoint", "http://127.0.0.1:17437", "--ttl", "5m", "--read-only", "--json"}
+	if _, _, err := callCLI(args...); err == nil || !strings.Contains(err.Error(), "with Metro enabled") {
+		t.Fatalf("disabled Metro route error = %v", err)
+	}
+	cfg.Metro = true
+	if err := config.Save(configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _ := runCLI(t, args...)
+	var result vmRouteResponse
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claims, err := access.ParseCapabilityToken(cfg.LocalToken, result.Environment["LAYER_CACHE_METRO_TOKEN"], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Environment) != 3 || result.Environment["LAYER_CACHE_METRO_URL"] != "http://127.0.0.1:17437/v1/metro-cache" ||
+		claims.RunID != result.Environment["LAYER_CACHE_RUN_ID"] || claims.Integration != "metro" ||
+		claims.Project != cfg.ProjectID || claims.Compatibility != cfg.CompatibilityID ||
+		!claims.Allows(access.CapabilityRead) || claims.Allows(access.CapabilityWrite) ||
+		!claims.ExpiresAt.After(now) || claims.ExpiresAt.After(now.Add(5*time.Minute)) {
+		t.Fatal("Metro VM route did not issue isolated and expiring read-only authority")
 	}
 }
 
