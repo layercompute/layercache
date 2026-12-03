@@ -471,6 +471,47 @@ func TestDirectCommitKeepsAHealthyCanonicalObjectAndChecksStoredChecksums(t *tes
 	}
 }
 
+func TestDirectCommitRepairsAnExistingArtifactOnRetry(t *testing.T) {
+	fixture := newDirectFixture(t, 1<<20)
+	writer := fixture.as("github:writer", time.Hour)
+	payload := []byte("the original artifact")
+	entry := fixture.put(t, fixture.key, artifact.Metadata{}, payload)
+
+	// The object's size and uploaded digest metadata still match the key.
+	// The storage checksum records the different bytes it actually has.
+	objectKey := fixture.store.blobKey(entry.Digest)
+	fixture.objects.mutex.Lock()
+	object := fixture.objects.objects[objectKey]
+	object.data = bytes.Clone(object.data)
+	object.data[0] ^= 1
+	checksum := sha256.Sum256(object.data)
+	object.metadata = object.metadata.Clone()
+	object.metadata.Set("X-Amz-Checksum-Sha256", base64.StdEncoding.EncodeToString(checksum[:]))
+	fixture.objects.objects[objectKey] = object
+	fixture.objects.mutex.Unlock()
+
+	upload, err := fixture.store.BeginDirectUpload(writer, fixture.key, entry.Digest, entry.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := fetchURL(t, http.MethodPut, upload.URL.String(), upload.Header, payload); status != http.StatusOK {
+		t.Fatalf("PUT = %d", status)
+	}
+	if _, created, err := fixture.store.CommitDirectUpload(writer, fixture.key, artifact.Metadata{}, upload.Upload); err != nil || created {
+		t.Fatalf("retry created = %t, err = %v; want a successful idempotent commit", created, err)
+	}
+
+	_, body, err := fixture.store.Get(context.Background(), fixture.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("read after repair = %q, err = %v; want %q", got, err, payload)
+	}
+}
+
 func TestDirectActionsReadRecordsAccessOnlyOnCompletion(t *testing.T) {
 	fixture := newDirectFixture(t, 1<<20)
 	payload := bytes.Repeat([]byte("actions access"), 256)

@@ -605,6 +605,10 @@ records the proposal; implementation and actual-device savings remain open.
   nearby read-through only through existing integrity and authority contracts.
   Unknown publication must reconcile without duplicate work. GitHub artifacts
   remain required until application retained-handoff acceptance passes.
+  December 3 source qualification, owned by LayerCache cloud storage: a direct
+  upload retry repairs a same-size object when storage reports a conflicting
+  full SHA-256. The [PostgreSQL and S3 fixture regression](internal/cloud/direct_integration_test.go)
+  verifies that the retry keeps the original entry and restores its exact bytes.
   November 28, LayerCache cloud storage owns multipart publication for Relay's
   6,261,055,330-byte DerivedData archive. Acceptance is one verified immutable
   R2 object, automatic cleanup within the project's hosted target, and a fresh
