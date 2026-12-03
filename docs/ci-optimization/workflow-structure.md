@@ -112,9 +112,10 @@ before a step-level decision, so count that remaining overhead.
 For deterministic suites, let a small job look for a short result receipt
 before reserving a browser, simulator, or other expensive worker. A producer
 authorized by the repository runs the complete selected suite and publishes its
-case inventory, output digests, source, and job attempt. Verify the producer and
-the expected digest independently of the cache entry. Retain the required
-evidence for the lifetime of the reused result.
+case inventory, output digests, source, and job attempt. Verify the producer's
+successful job attempt, all required case outcomes, and the expected digest
+independently of the cache entry. Retain the required evidence for the lifetime
+of the reused result.
 
 Calculate the candidate key from the declared code, generated inputs, fixture
 and test graph, execution recipe, and pinned runtime. Preserve exact commit
@@ -125,16 +126,18 @@ can vary, compare a separate digest over sorted relative paths, modes, and file
 contents to verify equivalent extracted outputs.
 
 The [Turbo action](../../action/turbo/README.md#cache-policy) can connect a
-read-only lookup to Team Cache. Require the exact remote result and verify its
-bytes, case inventory, and provenance before emitting `verified=true`. A
-metadata-only lookup establishes availability at the time of the request.
+read-only lookup to Team Cache. Use metadata to find a candidate. Require the
+exact remote result and verify its bytes, case inventory, and provenance before
+emitting `verified=true`.
 Missing, corrupt, incompatible, or unavailable receipts select fresh execution.
 Keep assertions about current devices, live providers, and fixture health in
 the fresh path.
 
 This job-condition fragment assumes `lookup` does cache verification only and
-`fresh` runs all required coverage for the selected suite. A stable aggregate
-requires a verified result or a successful fresh job.
+`fresh` runs all required coverage for the selected suite. Use `always()` for
+the required aggregate because GitHub treats skipped jobs as successful. The
+aggregate requires an uncancelled run with either a verified result or a
+successful fresh job.
 
 ```yaml
 fresh:
@@ -146,10 +149,12 @@ fresh:
 
 check:
   needs: [lookup, fresh]
-  if: always() && !cancelled()
+  if: always()
   runs-on: ubuntu-24.04
   steps:
-    - env:
+    - id: proof
+      if: ${{ !cancelled() }}
+      env:
         LOOKUP_RESULT: ${{ needs.lookup.result }}
         VERIFIED: ${{ needs.lookup.outputs.verified }}
         FRESH_RESULT: ${{ needs.fresh.result }}
@@ -158,14 +163,17 @@ check:
           exit 0
         fi
         test "$FRESH_RESULT" = success
+    - if: always() && (cancelled() || steps.proof.outcome != 'success')
+      run: exit 1
 ```
 
 Exercise a verified hit on a fresh machine, a changed source input, a corrupt
 receipt, and an unavailable cache. Check the execution provider's job receipt
 for zero expensive-runner allocation on a hit. For each fallback, compare the
-actual test inventory and retained evidence with the original suite. Measure
-the whole path, including lookup, dependency setup, transfers, and publisher
-overhead, then apply the observed hit rate to real traffic.
+actual test inventory and retained evidence with the original suite. Check
+that cancellation never produces a passing aggregate. Measure the whole path,
+including lookup, dependency setup, transfers, and publisher overhead, then
+apply the observed hit rate to real traffic.
 
 ## Overlap independent work within a job
 
