@@ -22,6 +22,14 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Qualify test-result reuse before runner allocation.**
+  Owner: LayerCache CI integrations with adopting CI owners. A hosted pilot
+  verified an exact remote result before scheduling Chromium and ran the same
+  case inventory when the cache was unavailable. The
+  [workflow recipe](docs/ci-optimization/workflow-structure.md#verify-test-reuse-before-allocating-a-runner)
+  defines the producer, receipt, and fallback checks. Measure cross-commit hit
+  rate and total runner minutes with real traffic before changing required gates.
+
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the
   application CI owners. October 21 user outcome: prepare the cache, run the

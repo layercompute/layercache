@@ -107,6 +107,66 @@ work that actually ran. Record the selected coverage in the summary; a passing
 prose lane does not claim native or runtime execution. Some job services start
 before a step-level decision, so count that remaining overhead.
 
+## Verify test reuse before allocating a runner
+
+For deterministic suites, let a small job look for a short result receipt
+before reserving a browser, simulator, or other expensive worker. A producer
+authorized by the repository runs the complete selected suite and publishes its
+case inventory, output digests, source, and job attempt. Verify the producer and
+the expected digest independently of the cache entry. Retain the required
+evidence for the lifetime of the reused result.
+
+Calculate the candidate key from the declared code, generated inputs, fixture
+and test graph, execution recipe, and pinned runtime. Preserve exact commit
+provenance on the receipt. Equal commit-independent inputs can support reuse
+across different commits. Start with a conservative set of paths and qualify
+each exclusion. An archive SHA256 verifies transport. When packaging metadata
+can vary, compare a separate digest over sorted relative paths, modes, and file
+contents to verify equivalent extracted outputs.
+
+The [Turbo action](../../action/turbo/README.md#cache-policy) can connect a
+read-only lookup to Team Cache. Require the exact remote result and verify its
+bytes, case inventory, and provenance before emitting `verified=true`. A
+metadata-only lookup establishes availability at the time of the request.
+Missing, corrupt, incompatible, or unavailable receipts select fresh execution.
+Keep assertions about current devices, live providers, and fixture health in
+the fresh path.
+
+This job-condition fragment assumes `lookup` does cache verification only and
+`fresh` runs all required coverage for the selected suite. A stable aggregate
+requires a verified result or a successful fresh job.
+
+```yaml
+fresh:
+  needs: lookup
+  if: always() && !cancelled() && (needs.lookup.result != 'success' || needs.lookup.outputs.verified != 'true')
+  runs-on: ubuntu-24.04
+  steps:
+    - run: ./run-required-suite
+
+check:
+  needs: [lookup, fresh]
+  if: always() && !cancelled()
+  runs-on: ubuntu-24.04
+  steps:
+    - env:
+        LOOKUP_RESULT: ${{ needs.lookup.result }}
+        VERIFIED: ${{ needs.lookup.outputs.verified }}
+        FRESH_RESULT: ${{ needs.fresh.result }}
+      run: |
+        if [ "$LOOKUP_RESULT" = success ] && [ "$VERIFIED" = true ]; then
+          exit 0
+        fi
+        test "$FRESH_RESULT" = success
+```
+
+Exercise a verified hit on a fresh machine, a changed source input, a corrupt
+receipt, and an unavailable cache. Check the execution provider's job receipt
+for zero expensive-runner allocation on a hit. For each fallback, compare the
+actual test inventory and retained evidence with the original suite. Measure
+the whole path, including lookup, dependency setup, transfers, and publisher
+overhead, then apply the observed hit rate to real traffic.
+
 ## Overlap independent work within a job
 
 The [native parallel-step recipe](upstream-techniques.md#run-independent-steps-on-the-same-runner)
