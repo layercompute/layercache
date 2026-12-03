@@ -532,6 +532,10 @@ bin/layercache vm-route issue \
 
 `--output` creates a new regular file with mode `0600` and refuses to replace an existing file or symlink. The JSON contains `TURBO_API`, `TURBO_TEAM`, `TURBO_TOKEN`, `ACTIONS_CACHE_URL`, `ACTIONS_RUNTIME_TOKEN`, and the shared run identity. Import only the variables needed by the VM process and delete the response when the VM is discarded. Treat the file as a credential. Use explicit `--json` only when credential JSON on stdout is intentional; do not rely on ordinary shell redirection to protect it. `--read-only` removes publication authority. Non-loopback cleartext HTTP is rejected unless `--allow-insecure-http` is explicit, and credentials cannot live longer than one hour.
 
+For Metro across hosts, give parallel worktrees a route to the same Local Cache with `"metro": true`. For example, from a client use `ssh -NT -L 127.0.0.1:17437:127.0.0.1:7437 cache-host` to reach a daemon listening on port 7437 of the cache host. On the cache host, issue `bin/layercache vm-route issue --config ~/metro-cache.json --endpoint http://127.0.0.1:17437 --integration metro --output metro-route.json`.
+
+Transfer the protected response to the client. A Metro config that supports `LAYER_CACHE_METRO_ROUTE_FILE` takes the absolute path and can load a renewed file after an atomic replacement. Other opted-in Metro configs take `LAYER_CACHE_METRO_URL` and `LAYER_CACHE_METRO_TOKEN` from the response's `environment` object and need a restart when the credential changes. Keep the SSH forward open while Metro is running. Stop the forward and remove the credential copies when finished.
+
 ## Run reports and ROI
 
 `layercache run` prints its run ID after the child command exits. Use that ID to read a report:

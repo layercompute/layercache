@@ -50,7 +50,7 @@ func runVMRoute(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	endpointValue := flags.String("endpoint", "", "runtime URL reachable from the VM")
 	lifetime := flags.Duration("ttl", 15*time.Minute, "route credential lifetime (maximum 1h)")
 	compatibilityID := flags.String("compatibility", "", "VM output compatibility identity (defaults to the host configuration)")
-	integration := flags.String("integration", "all", "turbo, actions, or all")
+	integration := flags.String("integration", "all", "turbo, actions, metro, or all (turbo and actions)")
 	actionsRepository := flags.String("actions-repository", "", "Actions repository scope (owner/repository)")
 	actionsRef := flags.String("actions-ref", "", "Actions current Git ref")
 	actionsDefaultRef := flags.String("actions-default-ref", "", "Actions default branch ref")
@@ -75,14 +75,14 @@ func runVMRoute(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if *lifetime < time.Minute || *lifetime > maximumVMRouteLifetime {
 		return errors.New("--ttl must be between 1m and 1h")
 	}
-	if *integration != "all" && *integration != "turbo" && *integration != "actions" {
+	if *integration != "all" && *integration != "turbo" && *integration != "actions" && *integration != "metro" {
 		return fmt.Errorf("unsupported VM route integration %q", *integration)
 	}
 	explicitActionsScope, err := vmActionsScopeFlagSet(flags)
 	if err != nil {
 		return err
 	}
-	if *integration == "turbo" && explicitActionsScope {
+	if *integration != "all" && *integration != "actions" && explicitActionsScope {
 		return errors.New("Actions scope flags require --integration actions or --integration all")
 	}
 	endpoint, err := advertisedVMEndpoint(*endpointValue, *allowInsecureHTTP)
@@ -95,6 +95,9 @@ func runVMRoute(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	if cfg.RemoteOnly {
 		return errors.New("remoteOnly VM routes require hosted credentials; Local route issuance is unavailable")
+	}
+	if *integration == "metro" && (cfg.Role != "local" || !cfg.Metro || isAdapterBypassed(cfg, "metro")) {
+		return errors.New("Metro VM routes require a Local Cache configuration with Metro enabled")
 	}
 	selectedCompatibility := *compatibilityID
 	if selectedCompatibility == "" {
@@ -161,6 +164,16 @@ func runVMRoute(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		environment["ACTIONS_CACHE_URL"] = endpoint + "/"
 		environment["ACTIONS_RUNTIME_TOKEN"] = token
 		environment["ACTIONS_CACHE_SERVICE_V2"] = ""
+	}
+	if *integration == "metro" {
+		claims := baseClaims
+		claims.Integration = "metro"
+		token, err := access.MintCapabilityToken(cfg.LocalToken, claims, now)
+		if err != nil {
+			return fmt.Errorf("issue Metro VM route credential: %w", err)
+		}
+		environment["LAYER_CACHE_METRO_URL"] = endpoint + "/v1/metro-cache"
+		environment["LAYER_CACHE_METRO_TOKEN"] = token
 	}
 	response := vmRouteResponse{
 		Endpoint: endpoint, Project: cfg.ProjectID, Compatibility: selectedCompatibility,
