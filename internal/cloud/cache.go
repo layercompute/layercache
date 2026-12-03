@@ -314,7 +314,9 @@ func (store *Store) commitStaged(
 func (store *Store) commitBlob(ctx context.Context, staged stagedBlob, direct bool) error {
 	objectKey := store.blobKey(staged.Digest)
 	if direct {
-		if info, err := store.blobs.Stat(ctx, objectKey); err == nil && info.Size == staged.Size && info.Digest == staged.Digest {
+		if info, err := store.blobs.StatChecksum(ctx, objectKey); err == nil &&
+			info.Size == staged.Size && info.Digest == staged.Digest &&
+			(info.SHA256 == "" || info.SHA256 == staged.Digest) {
 			return nil
 		}
 	}
