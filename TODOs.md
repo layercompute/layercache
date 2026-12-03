@@ -765,8 +765,7 @@ records the proposal; implementation and actual-device savings remain open.
   453.330 s on the clean control, with 158.461 s more setup time. Producer upload
   took 148.077 s and accounted for 84% of publication. First make exact receipt
   replay reproducible and distinguish setup time from prefetch contention.
-  Existing PostHog fields and the benchmark query are documented. Live event
-  verification remains open.
+  Existing PostHog fields and the benchmark query are documented.
   Follow-up: carry repository, authored revision, tree and source fingerprint
   in LayerFleet build receipts. Use the producer's verified source-bundle base
   when the reader declares the same inputs. Surface the compiler snapshot
@@ -780,11 +779,23 @@ records the proposal; implementation and actual-device savings remain open.
   a fresh worker, with 4,230 hits and matching JavaScript outputs. The worker
   and PostHog field changes are source-qualified. Deploy them and run repeated
   fresh, prefetch-on and prefetch-off builds before enforcing a cache policy.
-  [LayerFleet #138](https://github.com/layercompute/layerfleet/pull/138) carries
-  the rollout. The Relay setup trace found a 129 s CocoaPods attempt that failed
+  [LayerFleet #138](https://github.com/layercompute/layerfleet/pull/138) merged
+  and the [main release](https://github.com/layercompute/layerfleet/actions/runs/47223412193/job/144671484189)
+  deployed and verified both bundles. The Relay setup trace found a 129 s CocoaPods attempt that failed
   fetching a podspec over HTTP/2, plus a 30 s retry wait. Capture the second
-  attempt, bootstrap and input hashing through the Relay setup PR. Compare
-  CocoaPods CDN concurrency with a fresh control and unchanged native coverage.
+  attempt, bootstrap and input hashing through merged
+  [Relay #2439](https://github.com/relayphone/relay/pull/2439). The
+  [production setup comparison](docs/evidence/layerfleet-compiler-snapshot-20261203.md#production-setup-measurements)
+  verified both PostHog rows. Limiting CocoaPods CDN concurrency to eight cut
+  CocoaPods time from 112 s to 108 s in one pair. Both CLI builds took about
+  459 s. Keep the default and isolate the expensive native setup work next.
+  The [production canary](docs/evidence/layerfleet-compiler-snapshot-20261203.md#production-replay-and-publication-canary)
+  matched the producer's checkout and JavaScript outputs. PostHog recorded
+  4,230 actions served from cache, zero post-setup prefetch wait and a new
+  32-part upload totaling 1.05 GB with no retries. Publication held the build
+  open for 172.933 s. The separate pnpm archive hit cost 78.734 s. Measure
+  fresh builds with and without that archive, and qualify compiler reads with
+  publication disabled before changing defaults.
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and

@@ -152,3 +152,84 @@ This lease ran a later deployed worker bundle and had no matched fresh
 control. The run qualifies the fix against the hosted build path and does
 not establish whole-command savings or live capture of the new PostHog fields.
 [LayerFleet rollout PR](https://github.com/layercompute/layerfleet/pull/138)
+
+## Production setup measurements
+
+LayerFleet #138 merged as `d3709ec693102f35c08ff3fa2bdce603518b5e6a`. The
+publish job deployed the backend and verified the worker and CLI bundle bytes.
+The immutable CLI digest was
+`0505f58b34973479ed9e1ee6e34dac2b627a44da9f575a322dcc3c9f0c358d05`.
+Relay #2439 adds timings for bootstrap, input hashing, Podfile preparation and
+retry waits. Both PRs passed their checks and merged. The live health endpoint
+later advertised `b74b680`, a descendant of the rollout commit.
+[LayerFleet #138](https://github.com/layercompute/layerfleet/pull/138) · [Production publish](https://github.com/layercompute/layerfleet/actions/runs/47223412193/job/144671484189) · [Relay #2439](https://github.com/relayphone/relay/pull/2439)
+
+The CocoaPods comparison used instrumented Relay source `8a93d0d`, separate
+fresh Xcode Cloud workers on the exact released bundle, and one Xcode
+invocation per arm. The source fingerprint, dependency-cache outcome and both
+JavaScript digests matched. Both arms disabled compiler and DerivedData
+snapshots. The second arm set `COCOAPODS_CDN_MAX_CONCURRENCY=8`. The two
+terminal build events were retrieved from production PostHog by build ID.
+
+| Elapsed time in seconds | Default | Concurrency 8 |
+| --- | ---: | ---: |
+| CLI build command | 459.123 | 458.855 |
+| Worker, including build queue | 456.030 | 454.397 |
+| Setup | 147.273 | 149.671 |
+| pnpm install | 32 | 38 |
+| CocoaPods install | 112 | 108 |
+| Unattributed setup | 0.273 | 0 |
+
+Each CocoaPods install succeeded on its first attempt. Setup markers use whole
+seconds, so the unattributed remainder is approximate. Both builds showed
+zero pnpm bootstrap seconds. This pair does not support lowering the default
+concurrency. A broader 14-day sample of 28 Xcode Cloud terminal builds for
+the same workload key had a 142 s setup median and 296 s p95 with one failure.
+The historical sample mixes cache modes and source revisions. It shows the
+setup tail and does not estimate savings from a specific cache policy.
+
+The original slow pnpm install spent 28.8 s revalidating its lockfile policy
+and fetched no packages. pnpm 12.21.0 keeps that verification cache outside the
+package store, under the path from `pnpm cache path`. It has no native verdict
+expiry. Qualify any cross-worker reuse through a separate trusted publisher,
+read-only consumers, exact policy inputs and a freshness bound. Keep the
+normal verification on misses. The existing project-writable dependency
+archive provides package bytes and lacks this publication boundary.
+[pnpm cache path](https://github.com/pnpm/pnpm/blob/v12.21.0/pnpm/docs/cli/cache-path.md) · [Verification cache implementation](https://github.com/pnpm/pnpm/blob/v12.21.0/pnpm/crates/lockfile-verification/src/cache.rs)
+
+## Production replay and publication canary
+
+A newly claimed Xcode Cloud worker on deployed CLI commit `b74b680` replayed
+the original receipt `bmx7rxqcb44d044` and published a new snapshot on
+build `bmx86ptmz4e13f5`. The authored revision, tree, source fingerprint,
+synthetic checkout and both JavaScript digests matched. The new snapshot had
+a distinct SHA-256. The CLI returned after 597.920 s and lease placement took
+53.945 s before the build. The lease was released after the build logs were
+collected.
+
+| Production PostHog measure | Value |
+| --- | ---: |
+| Worker, including build queue | 593.770 s |
+| Setup | 139.641 s |
+| Compiler prefetch elapsed | 34.863 s |
+| Compiler transfer | 29.704 s |
+| Prefetch wait after setup | 0 s |
+| Post-setup preparation and activation | 7.902 s |
+| Xcode, one invocation | 173.634 s |
+| Compiler action hits / misses / errors | 4,230 / 286 / 0 |
+| Snapshot pack | 26.873 s |
+| Snapshot upload | 146.014 s |
+| Complete snapshot publication | 172.933 s |
+| Successful multipart parts / bytes / retries | 32 / 1,049,806,518 / 0 |
+| Successful part p50 / p95 | 18.515 s / 19.962 s |
+
+The terminal event reported `pinned`, `used` and `published`. The separate
+compiler event independently showed action counts and publication time.
+PostHog scopes the source fingerprint to the project and repository. Use
+the CLI receipt for the unscoped fingerprint and pin details. The pnpm
+archive hit took 78.734 s, including 41.356 s to download 1,717,973,921
+bytes at 332 Mbit/s. This observational canary qualifies the deployed
+receipt, prefetch and multipart measurements. The earlier baseline had
+different setup instrumentation, so use fresh controls on the same release
+to estimate gain.
+[Build-ID PostHog query](../research/layercache-end-to-end-performance-20261203.md#verify-the-compiler-benchmark-in-posthog)
