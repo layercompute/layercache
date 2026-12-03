@@ -114,6 +114,14 @@ _Avoid_: Apple workload identity, project administrator token, retained publicat
 One immutable version of a closed cache directory. A consumer names its generation explicitly; restoring it does not establish that the cache contains every output needed by a later build.
 _Avoid_: Latest cache, complete build result, retained handoff
 
+**Source fingerprint**:
+A digest of the declared repository source, including the Git revision and tree and any separately transferred submodule or Git LFS content. A source receipt can report it alongside the checkout commit used to build.
+_Avoid_: Bundle key, compatibility profile
+
+**Compiler snapshot fingerprint**:
+The compatibility identity of an immutable compiler store for an authorized build context. It includes the source and build configuration that qualify the snapshot for exact replay.
+_Avoid_: Artifact digest, native compiler action key
+
 **Transparent Cache**:
 An integration that redirects an existing tool's cache protocol to Layer Cache without changing the workload definition.
 _Avoid_: Automatic cache, invisible cache
