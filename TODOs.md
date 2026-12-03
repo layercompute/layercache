@@ -735,26 +735,69 @@ records the proposal; implementation and actual-device savings remain open.
   changing its DerivedData policy. Keep required test artifacts retained and
   execute current runtime assertions against them.
 
-- [ ] **Restore and publish Relay DerivedData incrementally.**
-  Owner: LayerFleet build orchestration and LayerCache storage. November 28
-  user outcome: shorten the minutes spent restoring and packing a 6.26 GB
-  archive on rented Macs, including after an interrupted connection. The
-  [current LayerFleet reader](https://github.com/layercompute/layerfleet/pull/71)
-  resumes verified byte ranges within one complete archive. Prototype a
-  same-source plan and metadata seed with native compiler CAS replay on fresh
-  workers first. Measure which output groups Xcode needs before considering
-  any lazy filesystem view. For the remaining data, test versioned manifests
-  referencing immutable, independently compressed chunks with small files
-  grouped into shards. Reuse the hosted transfer and scoped project grants.
-  On edits, pack and upload missing chunks only. Stage bounded reads and
-  publish a generation atomically once all referenced chunks verify. Qualify
-  quota cleanup with shared references, interrupted upload and restore,
-  incomplete or evicted generations, and the existing whole-archive fallback.
-  Compare unchanged and one-edit Relay builds with identical toolchain and
-  paths, exact timestamps and product checks, and track end-to-end compute,
-  pack/materialization time, bytes transferred, and peak disk allocation.
-  Keep writable paths native and qualify mmap, SQLite and rename behavior
-  before proposing lazy mounting on a rented Mac.
+- [ ] **Make LayerFleet cache reuse faster than a fresh Relay build.**
+  Owner: LayerFleet build orchestration and LayerCache storage/measurement.
+  December 3 user outcome: shorten the whole command on rented Macs, including
+  restore, packing, publication, retries and fresh fallback. The
+  [November 28 Relay comparison](https://github.com/layercompute/layerfleet/blob/eb137ee54491e627388430f097b6668c65c995ea/docs/layercache-plan.md#L119-L137)
+  observed 803.0 s with a 6.26 GB whole archive versus 474.8 s with caching
+  disabled. Restore and blocking pack accounted for 344.2 s. The
+  [current reader](https://github.com/layercompute/layerfleet/blob/eb137ee54491e627388430f097b6668c65c995ea/packages/worker/src/DerivedDataLayerCache.ts#L232-L324)
+  already uses verified, resumable parallel byte ranges. See the
+  [performance investigation](docs/research/layercache-end-to-end-performance-20261203.md)
+  for timing boundaries, source findings and the qualification matrix.
+  First qualify no-restore/no-save and restore-only controls on fresh rented
+  workers. Join existing telemetry through the whole command and test the
+  integrated single-Xcode-invocation compiler snapshot with fresh DerivedData
+  before adding a plan seed. The first benchmark fixes Relay source `798768a`
+  and runs an integrated producer, fresh control and receipt-based consumer on
+  Xcode Cloud. Measure command and worker wall time, queue, Xcode, snapshot
+  transfer/verification/publication and output identity. A source-bundle base
+  rotation changed the worker's synthetic commit on the same Git tree and made
+  the initial reader fall back to a clean build. Qualify reproducible receipt
+  replay across that rotation, with the original immutable checkout and scoped
+  authorization. Keep recommendations in shadow mode until the measured cohorts
+  support each decision. Keep native local hits and required retained test
+  handoffs on their qualified paths.
+  The [integrated benchmark](docs/evidence/layerfleet-compiler-snapshot-20261203.md)
+  verified 4,230 action hits and matching JavaScript outputs after pinning the
+  source bundle. Xcode saved 26.452 s. The complete worker took 595.870 s versus
+  453.330 s on the clean control, with 158.461 s more setup time. Producer upload
+  took 148.077 s and accounted for 84% of publication. First make exact receipt
+  replay reproducible and distinguish setup time from prefetch contention.
+  Existing PostHog fields and the benchmark query are documented. Live event
+  verification remains open.
+  Follow-up: carry repository, authored revision, tree and source fingerprint
+  in LayerFleet build receipts. Use the producer's verified source-bundle base
+  when the reader declares the same inputs. Surface the compiler snapshot
+  fingerprint, exact-read outcome and reasons in the CLI and PostHog. Add setup,
+  prefetch, activation and successful multipart timings. Use the
+  [reuse policy and qualification plan](docs/research/layercache-end-to-end-performance-20261203.md#exact-receipts-and-ancestor-candidates)
+  for ancestor candidates, conservative automatic admission and rollout checks.
+  LayerFleet source `5d70631` passed typecheck, lint, builds and 840 tests. A
+  [hosted receipt replay](docs/evidence/layerfleet-compiler-snapshot-20261203.md#rotation-fix-qualification)
+  used the candidate CLI against the original immutable compiler snapshot on
+  a fresh worker, with 4,230 hits and matching JavaScript outputs. The worker
+  and PostHog field changes are source-qualified. Deploy them and run repeated
+  fresh, prefetch-on and prefetch-off builds before enforcing a cache policy.
+  [LayerFleet #138](https://github.com/layercompute/layerfleet/pull/138) carries
+  the rollout. The Relay setup trace found a 129 s CocoaPods attempt that failed
+  fetching a podspec over HTTP/2, plus a 30 s retry wait. Capture the second
+  attempt, bootstrap and input hashing through the Relay setup PR. Compare
+  CocoaPods CDN concurrency with a fresh control and unchanged native coverage.
+  Measure R2 range throughput against the worker's measured ceiling and report
+  hashing, decompression, materialization and peak disk separately. If whole
+  archives still pay for themselves, test independently compressed chunks and
+  versioned manifests under existing project authority. Fetch required groups
+  first, upload missing sealed chunks and publish the generation atomically.
+  Qualify shared-reference cleanup, corruption, interruption, missing chunks,
+  rollback and volume detach. Gate any lazy filesystem on access traces and
+  measured blocked I/O. Keep writable Xcode databases native.
+  Acceptance: equivalent unchanged and one-edit products and checks, improved
+  paired median whole-command time with no p95 regression in the qualified
+  runner cohort, and a separate producer and lease cost report. The historical
+  pair had competing leases. Repeated matched production qualification remains
+  open.
 
 - [x] **Qualify the first hosted native Gradle producer and full reader.**
   Owner: Phone CI, with LayerCache protocol/client support. [Phone #317](https://github.com/ziahamza/phone-app/pull/317)
