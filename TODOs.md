@@ -837,6 +837,24 @@ records the proposal; implementation and actual-device savings remain open.
   PostHog recorded 38.498 s for download and 37.411 s for unpack within a
   76.400 s restore. The [Setup table](https://us.posthog.com/project/771702/insights/M9RhsV8M)
   showed both timings after refresh.
+  December 4 follow-up: reduce CocoaPods metadata timeout recovery and
+  trace build-lock wait and source checkout on the exact native gate.
+  Relay owns setup and required checks. LayerFleet owns worker admission,
+  checkout and telemetry. LayerCache owns the cache cost model and evidence.
+  Use the retained native proof for `bmx8922bo0c5dce` and the CocoaPods
+  timeout trace for `bmx88fzl1f1ead2` as baselines. Preserve the resolved
+  dependency graph and native coverage. Record a red/green setup regression,
+  the measured cause or instrumentation coverage for each wait, and an
+  exact-head production comparison before changing cache defaults.
+  The [timeout trial](docs/evidence/layerfleet-compiler-snapshot-20261203.md#cocoapods-metadata-timeout)
+  reproduced the failure on unselected PostHog versions and exercised
+  on-demand reads on Core 1.17.0 in Xcode Cloud. The matched builds kept the
+  lock graph and JavaScript outputs. The
+  [queue and source trace](docs/evidence/layerfleet-compiler-snapshot-20261203.md#native-gate-queue-and-source-checkout)
+  ties the 339 s wait to two builds on the same Mac. It records the
+  bounded reservation, source phase telemetry and shared-base preservation
+  candidates. Qualify Relay's required gate and deploy the LayerFleet
+  observations before comparing fleet-wide tails.
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
