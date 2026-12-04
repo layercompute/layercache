@@ -824,9 +824,18 @@ records the proposal; implementation and actual-device savings remain open.
   deployed the dependency-archive bypass per iOS build. The fresh Relay
   canary reported zero archive restore time and matched both JavaScript
   digests. A CocoaPods CDN timeout and retry raised setup to 379.826 s.
-  Qualify the consumer flag on Relay's actual Xcode Cloud native gate.
+  [Relay #2451](https://github.com/relayphone/relay/pull/2451) applied the
+  bypass in the native gate. Its [exact-head check](https://github.com/relayphone/relay/actions/runs/47236939267/job/144718387354)
+  retained the xcresult and passed all 100 reported tests with zero archive
+  restore time. Build `bmx8922bo0c5dce` queued for 339.102 s, fetched source
+  for 124.291 s and spent 268.179 s in setup. Include queue and source time
+  in the next native-gate comparison.
   [LayerFleet #148](https://github.com/layercompute/layerfleet/pull/148)
-  separates dependency archive download and unpack in PostHog.
+  deployed separate dependency archive download and unpack metrics.
+  The fresh Relay canary `bmx89adb9731c2e` restored 1,717,931,427 bytes.
+  PostHog recorded 38.498 s for download and 37.411 s for unpack within a
+  76.400 s restore. The [Setup table](https://us.posthog.com/project/771702/insights/M9RhsV8M)
+  showed both timings after refresh.
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
