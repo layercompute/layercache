@@ -824,8 +824,9 @@ records the proposal; implementation and actual-device savings remain open.
   deployed the dependency-archive bypass per iOS build. The fresh Relay
   canary reported zero archive restore time and matched both JavaScript
   digests. A CocoaPods CDN timeout and retry raised setup to 379.826 s.
-  [Relay #2451](https://github.com/relayphone/relay/pull/2451) applied the
-  bypass in the native gate. Its [exact-head check](https://github.com/relayphone/relay/actions/runs/47236939267/job/144718387354)
+  [Relay #2451](https://github.com/relayphone/relay/pull/2451) enabled the
+  bypass in the native gate on Relay main at `21d46f7`. Its
+  [exact-head check](https://github.com/relayphone/relay/actions/runs/47236939267/job/144718387354)
   retained the xcresult and passed all 100 reported tests with zero archive
   restore time. Build `bmx8922bo0c5dce` queued for 339.102 s, fetched source
   for 124.291 s and spent 268.179 s in setup. Include queue and source time
