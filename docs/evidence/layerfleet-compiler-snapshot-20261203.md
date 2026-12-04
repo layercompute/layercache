@@ -361,3 +361,98 @@ Build IDs `bmx882xs6ca4cd8` and `bmx881xud5e5892` returned completed
 receipts for distinct archive digests. Both leases were released, and
 the terminal events matched the reported geometry and uploaded bytes.
 [LayerFleet #145](https://github.com/layercompute/layerfleet/pull/145) · [Upload measurements in PostHog](https://us.posthog.com/project/771702/dashboard/2453260)
+
+## CocoaPods metadata timeout
+
+The failed CocoaPods attempt in `bmx88fzl1f1ead2` timed out on six
+historical PostHog podspec versions. The retry selected PostHog 3.83.0.
+CocoaPods Core eagerly fetches missing specs while enumerating versions.
+An error during enumeration can abort setup before the resolver selects
+a version.
+[CocoaPods Core resolver](https://github.com/CocoaPods/Core/blob/1.17.0/lib/cocoapods-core/cdn_source.rb) · [Earlier released bypass canary](#production-cocoapods-and-dependency-archive-comparison)
+
+The candidate defers those eager downloads for PostHog on the public
+trunk. The resolver still fetches a spec when it reads that version. The
+stock path applies when the installed resolver methods differ from the
+qualified upstream implementations. The first canary used stock Core
+because the initial guard covered 1.16.2. The revised guard qualified
+the upstream methods in 1.15.2, 1.16.2 and 1.17.0. Injecting a timeout
+for an unselected version failed stock enumeration. The candidate kept
+the ordered version list, fetched the selected spec and propagated the
+timeout when the failing version was explicitly read.
+
+Fresh Xcode Cloud workers on the same release ran control build
+`bmx9a601db8c628` and candidate `bmx9a72fhee4d0c` from Relay
+`78205eb3532d`. The candidate logged `on-demand core=1.17.0`.
+Both installed the same 150 pods and produced the same JavaScript
+digests. The generated lockfiles matched after removing the Podfile
+checksum, which records the addition of the candidate hook.
+
+| Elapsed time in seconds | Stock | On demand |
+| --- | ---: | ---: |
+| CocoaPods install | 106 | 100 |
+| Worker setup | 208.308 | 194.729 |
+| Timed build invocation | 446.36 | 438.05 |
+| Timed lease acquisition | 58.92 | 94.07 |
+| Lease acquisition plus build | 505.28 | 532.12 |
+
+Both installations succeeded on the first attempt and both leases
+were released. The whole build phase saved 8.31 s. Independent placement
+took longer for the candidate, so the complete lease-plus-build sample
+was slower. This pair qualifies the resolver path and output identity
+on the released worker. The live retry-rate comparison remains open.
+[PostHog production measurements](https://us.posthog.com/project/771702/dashboard/2453260)
+
+## Native gate queue and source checkout
+
+The retained receipt for native gate build `bmx8922bo0c5dce` recorded
+339.102 s in the worker queue, 124.291 s in source checkout and 268.179 s
+in setup. PostHog recorded two builds ahead. The worker starts the queue
+timer at admission and stops it when the per-repository semaphore grants
+the build on that Mac. The two build IDs are unavailable in this trace.
+Lease placement was already complete when the build command started.
+[Relay native proof](https://github.com/relayphone/relay/actions/runs/47236939267/job/144718387354) · [Build queue implementation](https://github.com/layercompute/layerfleet/blob/ed594f12d15f822362429017e5ff5421f626c4a8/packages/worker/src/Builds.ts)
+
+The December 4 PostHog sample covers the preceding 14 days of terminal
+`worker_ios_build` events on Xcode Cloud. The table uses rows with a
+reported count of jobs ahead.
+
+| Builds ahead | Observations | Queue median | Queue p95 | Waited more than 60 s |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 193 | 0.001 s | 0.002 s | 0 |
+| 1 | 87 | 228.541 s | 669.611 s | 71 |
+| 2 | 25 | 427.433 s | 833.216 s | 24 |
+
+Try an exclusive Xcode Cloud lease before the ordinary simulator boot.
+The existing released CLI can reserve an idle Mac and then boot the
+simulator on the same lease. The Relay candidate allows two minutes
+each for reservation and shared placement, with confirmed release on a
+reservation timeout. The loopback check exercised the released CLI's
+reservation, same-lease simulator boot, timeout and release. Measure
+complete gate time, placement timeouts and occupied Mac time in the live
+gate. The cohort measures queue pressure under the existing policy.
+
+The gate's source receipt names one full source bundle. Repacking its
+source tree produced about 149 MB. The receipt includes Git import,
+checkout, cleanup and any auxiliary fetches in the 124.291 s total.
+Earlier fresh-worker source phases took about 8–17 s. The historical
+trace has no attribution within source checkout. In a newer matched
+pair, both workers downloaded a shared 148.3 MB base in 5.6–5.7 s
+using parallel range reads. LayerFleet's candidate
+adds transfer bytes, download, Git fetch, checkout and LFS timing to the
+terminal event. It also keeps a valid shared source base when a shallow
+CI checkout needs a full immutable bundle of its own. The regression
+exercises exact checkout, a smaller incremental transfer on a deeper
+checkout, pinned replay and expired-base replacement.
+
+After queue and setup, use exact retained app and test products for
+consumers that currently rebuild the same qualified inputs. Keep the
+native test execution and result binding. Test compiler publication on
+workloads with repeat consumers. In the prefetch sample, Xcode and
+blocking preparation together were about 39 s faster than the clean
+control, against about 173 s for one publication. That phase comparison
+needs about five matching readers to repay a producer on the same
+resource scale. Confirm the whole-command and tail results before using
+that estimate for admission. Once repeated readers justify publication,
+measure missing content-addressed compiler blobs and required restore
+bytes before changing transfer concurrency again.
