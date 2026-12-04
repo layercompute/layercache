@@ -335,32 +335,42 @@ func (store *Store) CommitDirectUpload(
 	if !ok || upload == "" || len(upload) > 128 {
 		return artifact.Entry{}, false, ErrNotFound
 	}
-	staged := stagedBlob{MediaType: publication.mediaType}
-	err = store.database.QueryRowContext(ctx, `
-		UPDATE layercache_uploads_v1 SET state = 'staged'
-		WHERE upload_id = $1 AND project_id = $2 AND principal = $3 AND entry_resource = $4
-			AND state = 'uploading' AND expires_at > $5
-		RETURNING object_key, digest, size_bytes`,
-		upload, store.config.Project, principal, cacheEntryAuditResource(key), store.config.Now().UTC()).
-		Scan(&staged.Key, &staged.Digest, &staged.Size)
-	if errors.Is(err, sql.ErrNoRows) {
-		return artifact.Entry{}, false, ErrNotFound
-	}
-	if err != nil {
-		return artifact.Entry{}, false, store.safeError("claim direct cloud upload", err)
-	}
-	defer store.discardStage(upload, staged.Key)
-	info, err := store.blobs.StatChecksum(ctx, staged.Key)
-	if errors.Is(err, ErrNotFound) {
-		return artifact.Entry{}, false, ErrCorrupt
-	}
-	if err != nil {
-		return artifact.Entry{}, false, store.safeError("inspect direct cloud upload", err)
-	}
-	if info.Size != staged.Size || info.SHA256 != "" && info.SHA256 != staged.Digest {
-		return artifact.Entry{}, false, ErrCorrupt
-	}
-	return store.commitStaged(ctx, key, metadata, publication, staged, nil, true)
+	ctx, cancel := context.WithTimeout(ctx, directUploadCommitGrace)
+	defer cancel()
+	var stageKey string
+	defer func() {
+		if stageKey != "" {
+			store.discardStage(upload, stageKey)
+		}
+	}()
+	return store.commitStaged(ctx, key, metadata, publication, func(ctx context.Context, tx *sql.Tx) (stagedBlob, error) {
+		staged := stagedBlob{MediaType: publication.mediaType}
+		err := tx.QueryRowContext(ctx, `
+			UPDATE layercache_uploads_v1 SET state = 'staged'
+			WHERE upload_id = $1 AND project_id = $2 AND principal = $3 AND entry_resource = $4
+				AND state = 'uploading' AND expires_at > $5
+			RETURNING object_key, digest, size_bytes`,
+			upload, store.config.Project, principal, cacheEntryAuditResource(key), store.config.Now().UTC()).
+			Scan(&staged.Key, &staged.Digest, &staged.Size)
+		if errors.Is(err, sql.ErrNoRows) {
+			return stagedBlob{}, ErrNotFound
+		}
+		if err != nil {
+			return stagedBlob{}, store.safeError("claim direct cloud upload", err)
+		}
+		stageKey = staged.Key
+		info, err := store.blobs.StatChecksum(ctx, staged.Key)
+		if errors.Is(err, ErrNotFound) {
+			return stagedBlob{}, ErrCorrupt
+		}
+		if err != nil {
+			return stagedBlob{}, store.safeError("inspect direct cloud upload", err)
+		}
+		if info.Size != staged.Size || info.SHA256 != "" && info.SHA256 != staged.Digest {
+			return stagedBlob{}, ErrCorrupt
+		}
+		return staged, nil
+	}, nil, true)
 }
 
 // IssueDirectArchive issues a direct read of a committed Actions archive. It

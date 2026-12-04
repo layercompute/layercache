@@ -548,6 +548,22 @@ records the proposal; implementation and actual-device savings remain open.
   loopback fixture tests. Remaining: separate direct-byte and fallback counts on
   the dashboard, and the real-R2 `qa/r2-native-oidc` qualification.
 
+- [x] **Fence hosted upload publication against staging expiry.**
+  Owner: LayerCache cloud/storage. An admitted direct upload should finish
+  publication and restore its verified bytes even when a maintenance replica
+  reaches the staging expiry during finalization. The
+  [direct claim](internal/cloud/direct.go) and [cloud sweep](internal/cloud/maintenance.go)
+  previously used separate ownership rules. Serialize claim, copy, publication
+  and stage deletion with the existing PostgreSQL lock order. Reject an inactive
+  stage before publication and retain its cleanup row when the object store
+  refuses deletion. Disposable PostgreSQL and the S3 SDK fixture reproduced
+  lost finalization and discarded cleanup ownership on the previous source.
+  The [direct recovery tests](internal/cloud/upload_ownership_integration_test.go)
+  exercise both orderings, cleanup retry, and reopen after an interrupted copy.
+  The [proxied tests](internal/cloud/proxy_upload_ownership_integration_test.go)
+  cover expiry and a late PUT after collection. Coordinated rollout across all
+  maintenance replicas remains open.
+
 - [ ] **Launch hosted private caches with R2-backed storage pools.**
   Owner: LayerCache cloud/storage. The October 19 user priority is a usable
   hosted service so teams can accumulate compatible results and restore them

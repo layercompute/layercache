@@ -16,6 +16,7 @@ import (
 
 	"github.com/layercache/layercache/internal/access"
 	"github.com/layercache/layercache/internal/artifact"
+	"github.com/layercache/layercache/internal/retained"
 )
 
 type projectUsage struct {
@@ -43,6 +44,7 @@ func (store *Store) PutVerified(
 }
 
 type artifactCommitHook func(context.Context, *sql.Tx, artifact.Entry) error
+type claimStagedUpload func(context.Context, *sql.Tx) (stagedBlob, error)
 
 func (store *Store) putWithCommit(
 	ctx context.Context,
@@ -81,11 +83,7 @@ func (store *Store) putWithCommit(
 		uploadID, store.config.Project, stageKey, now, stageUntil, retainedStage.id); err != nil {
 		return artifact.Entry{}, false, store.safeError("record cloud staged upload", err)
 	}
-	if isRetained {
-		defer store.discardRetainedStage(uploadID, stageKey, retainedStage.id)
-	} else {
-		defer store.discardStage(uploadID, stageKey)
-	}
+	defer store.discardStage(uploadID, stageKey)
 
 	quota, err := store.Quota(ctx)
 	if err != nil {
@@ -108,14 +106,34 @@ func (store *Store) putWithCommit(
 	if expectedDigest != "" && staged.Digest != expectedDigest {
 		return artifact.Entry{}, false, ErrCorrupt
 	}
-	if _, err := store.database.ExecContext(ctx, `
-		UPDATE layercache_uploads_v1
-		SET state = 'staged', digest = $1, size_bytes = $2
-		WHERE upload_id = $3 AND project_id = $4`,
-		staged.Digest, staged.Size, uploadID, store.config.Project); err != nil {
-		return artifact.Entry{}, false, store.safeError("finalize cloud staged upload", err)
+	publicationBudget := directUploadCommitGrace
+	if staged.Size > singleObjectRequestLimit {
+		// Allow larger multipart copies the same size-based transfer allowance
+		// used for direct staging, bounded by the configured stage lifetime.
+		transfer := time.Duration(staged.Size/directReadBytesPerSecond) * time.Second
+		publicationBudget = max(publicationBudget, min(transfer, store.config.StageTTL))
 	}
-	return store.commitStaged(ctx, key, metadata, publication, staged, commitHook, false)
+	ctx, cancel := context.WithTimeout(ctx, publicationBudget)
+	defer cancel()
+	return store.commitStaged(ctx, key, metadata, publication, func(ctx context.Context, tx *sql.Tx) (stagedBlob, error) {
+		err := tx.QueryRowContext(ctx, `
+			UPDATE layercache_uploads_v1
+			SET state = 'staged', digest = $1, size_bytes = $2
+			WHERE upload_id = $3 AND project_id = $4 AND object_key = $5
+				AND state = 'uploading' AND expires_at > $6
+			RETURNING object_key`, staged.Digest, staged.Size, uploadID, store.config.Project,
+			stageKey, store.config.Now().UTC()).Scan(&staged.Key)
+		if errors.Is(err, sql.ErrNoRows) {
+			if isRetained {
+				return stagedBlob{}, retained.ErrInactive
+			}
+			return stagedBlob{}, ErrNotFound
+		}
+		if err != nil {
+			return stagedBlob{}, store.safeError("claim proxied cloud upload", err)
+		}
+		return staged, nil
+	}, commitHook, false)
 }
 
 // artifactPublication is the validated, encoded form of publication metadata
@@ -143,10 +161,9 @@ func preparePublication(metadata artifact.Metadata) (artifactPublication, error)
 	return artifactPublication{metadataJSON: metadataJSON, mediaType: mediaType}, nil
 }
 
-// commitStaged is the commit half of a publication. The staged object already
-// has its final digest and size, and the caller owns discarding it. First
-// writer wins, quota and eviction run under the project lock, and the immutable
-// object is copied server-side before the SQL rows commit.
+// commitStaged holds the project lock and the staging row from the upload
+// claim through the immutable copy and metadata commit. First writer wins,
+// and the caller owns staging cleanup after the transaction ends.
 //
 // A proxied publication computed its digest itself, so it always copies and
 // thereby repairs the canonical object. A direct publication's digest rests on
@@ -157,7 +174,7 @@ func (store *Store) commitStaged(
 	key artifact.Key,
 	metadata artifact.Metadata,
 	publication artifactPublication,
-	staged stagedBlob,
+	claim claimStagedUpload,
 	commitHook artifactCommitHook,
 	direct bool,
 ) (artifact.Entry, bool, error) {
@@ -168,6 +185,10 @@ func (store *Store) commitStaged(
 	}
 	defer transaction.Rollback()
 	usage, err := store.lockProject(ctx, transaction)
+	if err != nil {
+		return artifact.Entry{}, false, err
+	}
+	staged, err := claim(ctx, transaction)
 	if err != nil {
 		return artifact.Entry{}, false, err
 	}
@@ -821,15 +842,6 @@ func randomToken(prefix string) (string, error) {
 		return "", fmt.Errorf("generate cloud credential: %w", err)
 	}
 	return prefix + base64.RawURLEncoding.EncodeToString(random), nil
-}
-
-func (store *Store) discardStage(uploadID, objectKey string) {
-	cleanupContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_ = store.blobs.Delete(cleanupContext, objectKey)
-	_, _ = store.database.ExecContext(cleanupContext, `
-		DELETE FROM layercache_uploads_v1 WHERE upload_id = $1 AND project_id = $2`,
-		uploadID, store.config.Project)
 }
 
 type leasedReadCloser struct {

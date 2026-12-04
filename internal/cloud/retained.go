@@ -447,29 +447,3 @@ func (store *Store) maintainRetained(ctx context.Context) error {
 	}
 	return store.safeError("commit retained maintenance", tx.Commit())
 }
-
-// Retained uploads keep their durable staging record and admitted bytes until
-// object deletion succeeds. An object-store cleanup outage cannot enable an
-// unbounded sequence of abandoned staging objects under one reservation.
-func (store *Store) discardRetainedStage(uploadID, objectKey, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := store.blobs.Delete(ctx, objectKey); err != nil {
-		return
-	}
-	tx, err := store.database.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
-	if _, err = store.lockProject(ctx, tx); err != nil {
-		return
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM layercache_uploads_v1 WHERE project_id=$1 AND upload_id=$2`, store.config.Project, uploadID); err != nil {
-		return
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE layercache_retained_receipts_v1 SET reserved_bytes=0,staging_active=false WHERE project_id=$1 AND receipt_id=$2 AND state IN ('published','expired','revoked')`, store.config.Project, id); err != nil {
-		return
-	}
-	_ = tx.Commit()
-}
