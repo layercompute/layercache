@@ -233,3 +233,131 @@ receipt, prefetch and multipart measurements. The earlier baseline had
 different setup instrumentation, so use fresh controls on the same release
 to estimate gain.
 [Build-ID PostHog query](../research/layercache-end-to-end-performance-20261203.md#verify-the-compiler-benchmark-in-posthog)
+
+## Production compiler read comparison
+
+Three newly claimed, reserved Xcode Cloud workers used Xcode 27.2 (27B52),
+the same deployed CLI (SHA-256 `99d37d4ca7b9b126b882e518e611209c7ad41075a98da8570e50df5e7cf024eb`)
+and worker (SHA-256 `067f1c4d5541cf4ad4494a37594dc986e3217e29bc800ba4e54b1b585efec64d`).
+All builds used Relay revision
+`798768ade`, hit the pnpm archive and matched both JavaScript digests.
+Both reads used the original pinned checkout and recorded action hits.
+The clean control used the same source tree on the current bundle base.
+Every arm disabled DerivedData restore and save. No arm published a
+compiler snapshot.
+
+| Elapsed time in seconds | Clean | Prefetch | Download after setup |
+| --- | ---: | ---: | ---: |
+| Timed build invocation | 499.94 | 496.71 | 444.31 |
+| Timed lease acquisition | 56.66 | 55.18 | 56.83 |
+| Lease acquisition plus build | 556.60 | 551.89 | 501.14 |
+| CLI-reported build operation | 498.865 | 495.598 | 443.151 |
+| Setup | 188.133 | 223.675 | 141.902 |
+| CocoaPods install | 152 | 181 | 105 |
+| Snapshot preparation after setup | 0 | 7.852 | 35.121 |
+| Xcode | 207.970 | 161.233 | 166.032 |
+
+Prefetch ran for 34.375 s with zero wait after setup. Each reader recorded
+4,230 action hits and 286 misses. CocoaPods varied by 76 s between the two
+reads, so the complete timings do not establish which mode wins across
+builds. Build IDs are `bmx87bzy5d751cc`,
+`bmx878zs6a44923`, and `bmx87b9lr64ab49` in column order. All three
+leases were released.
+[LayerFleet cache performance in PostHog](https://us.posthog.com/project/771702/dashboard/2453260)
+
+## Production CocoaPods and dependency-archive comparison
+
+On local Relay experiment commit `292382ca`, based on merged setup
+instrumentation `a4e96dc2`, three fresh reserved Xcode Cloud workers ran
+the same Release simulator build on the CLI and worker above. Each arm
+disabled compiler snapshots and DerivedData restore and save. The parallel
+arm merged `parallel_pod_downloads: true` and
+`parallel_pod_download_thread_pool_size: 4` into the Podfile's existing
+installation options after React Native setup. The cold pnpm arm passed an empty
+dependency-cache list. The resolved list of 150 pod names and versions,
+source fingerprint and both JavaScript digests matched in all three arms.
+All CocoaPods installations succeeded on the first attempt.
+
+| Elapsed time in seconds | Serial pods, pnpm archive | Parallel pods, pnpm archive | Serial pods, no pnpm archive |
+| --- | ---: | ---: | ---: |
+| Timed build invocation | 457.17 | 452.26 | 436.96 |
+| Timed lease acquisition | 65.42 | 61.41 | 57.47 |
+| Lease acquisition plus build | 522.59 | 513.67 | 494.43 |
+| CLI-reported build operation | 456.072 | 451.133 | 435.776 |
+| Worker, including build queue | 450.860 | 447.555 | 432.012 |
+| Restore | 79.918 | 80.445 | 0 |
+| Setup | 142.425 | 130.533 | 205.690 |
+| pnpm bootstrap and install | 36 | 32 | 95 |
+| CocoaPods install | 103 | 95 | 107 |
+
+Four download threads saved 8 s in CocoaPods and 4.91 s in the timed
+build. Skipping the pnpm archive saved 20.21 s in the timed build.
+All arms ran the frozen install and verified lockfile policy. The cold arm
+downloaded 1,339 packages, while the two archive arms downloaded zero.
+Build IDs are `bmx86wf0r3f5d95`, `bmx86ygcp7c2650`, and
+`bmx875j5g1687fe` in column order. The three terminal PostHog events matched
+the recorded phases, and all leases were released.
+
+A second fresh pair repeated the serial CocoaPods comparison on the same
+source and worker bundle. Archive restore took 83.957 s. pnpm bootstrap
+and install took 34 s with the archive and 99 s without it. Timed builds
+took 460.64 s with the archive and 436.48 s without it, a 24.16 s saving.
+Lease acquisition took 81.97 s and 56.43 s respectively. Both passed
+lockfile verification, installed the same
+pods and produced the same JavaScript digests. The warm and cold build IDs
+are `bmx87hd23d5c75a` and `bmx87gptl5ce978`. PostHog matched the setup
+and restore timings, and both leases were released.
+
+A third fresh pair took 478.97 s with the archive and 442.18 s without
+it. The archive took 78.909 s to restore. pnpm bootstrap and install took
+32 s with the archive and 95 s without it. CocoaPods took 131 s and 109 s,
+respectively, so the 36.79 s whole-build difference includes 22 s of
+CocoaPods variation. The warm and cold build IDs are
+`bmx87rxkpc6d222` and `bmx87ryr6402548`. Both installed the same pods,
+verified lockfile policy and matched the JavaScript digests.
+Across the three serial pairs, restore plus pnpm bootstrap and install was
+15.9 s to 20.9 s faster without the archive.
+
+The [LayerFleet release at `6c54d273`](https://github.com/layercompute/layerfleet/actions/runs/47233258664/job/144708174774)
+deployed the explicit `--no-dependency-cache` switch. Build
+`bmx88fzl1f1ead2` used that immutable CLI and the repository's normal
+cache configuration on a fresh worker. The switch skipped restore and
+save, and the build matched the earlier JavaScript digests. PostHog
+reported zero restore time and 379.826 s of setup. The first CocoaPods
+attempt failed during the trunk CDN update after 156 s. Setup waited 30 s
+before the 88 s retry succeeded. pnpm install took 99 s. The command took
+615.67 s and released its lease. This verifies the deployed switch and
+exposes a separate CocoaPods tail.
+[LayerFleet #146](https://github.com/layercompute/layerfleet/pull/146)
+
+## Production multipart upload comparison
+
+The [LayerFleet release at `be7f443`](https://github.com/layercompute/layerfleet/actions/runs/47232206082)
+published the compiler multipart pilot and the managed DerivedData shadow
+policy fix. Two fresh reserved Xcode Cloud workers on this release built the
+same Relay source with matching checkout, compiler profile and JavaScript
+digests. Each produced and published a new compiler snapshot. The parallel
+arm passed `--compiler-cache-parallel-upload`. Both ran the default pnpm
+archive restore and skipped DerivedData.
+
+| Production measure | Four 32 MiB requests | Eight 16 MiB requests |
+| --- | ---: | ---: |
+| Timed build invocation | 803.38 s | 674.00 s |
+| Timed lease acquisition | 67.46 s | 19.45 s |
+| Setup | 289.509 s | 144.214 s |
+| CocoaPods install | 254 s | 105 s |
+| Compiler pack | 27.053 s | 27.236 s |
+| Compiler upload | 149.287 s | 146.197 s |
+| Complete snapshot publication | 176.393 s | 173.484 s |
+| Successful parts | 32 | 63 |
+| Published bytes | 1,047,273,315 | 1,047,310,045 |
+| Upload retries | 0 | 0 |
+
+Doubling concurrency and halving the part size saved 3.090 s on upload.
+The approximately 2% gain on this pair supports keeping four 32 MiB
+requests as the default. Most of the whole-command gap came from setup.
+The standard arm spent 254 s in a single successful CocoaPods attempt.
+Build IDs `bmx882xs6ca4cd8` and `bmx881xud5e5892` returned completed
+receipts for distinct archive digests. Both leases were released, and
+the terminal events matched the reported geometry and uploaded bytes.
+[LayerFleet #145](https://github.com/layercompute/layerfleet/pull/145) · [Upload measurements in PostHog](https://us.posthog.com/project/771702/dashboard/2453260)

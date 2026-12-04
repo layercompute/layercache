@@ -804,6 +804,29 @@ records the proposal; implementation and actual-device savings remain open.
   open for 172.933 s. The separate pnpm archive hit cost 78.734 s. Measure
   fresh builds with and without that archive, and qualify compiler reads with
   publication disabled before changing defaults.
+  The [compiler read comparison](docs/evidence/layerfleet-compiler-snapshot-20261203.md#production-compiler-read-comparison)
+  measured both exact read modes in production. Prefetch cut the post-setup
+  snapshot phase by 27.269 s. CocoaPods varied by 76 s across the two reads,
+  so repeat matched controls before promoting either read mode. Three
+  [dependency-archive comparison](docs/evidence/layerfleet-compiler-snapshot-20261203.md#production-cocoapods-and-dependency-archive-comparison)
+  pairs saved 20.21 s, 24.16 s and 36.79 s by installing the pinned packages
+  directly on fresh workers. The four-thread CocoaPods trial saved 4.91 s
+  overall. Use
+  the [PostHog dashboard](https://us.posthog.com/project/771702/dashboard/2453260)
+  to track these phases and coverage. [LayerFleet #143](https://github.com/layercompute/layerfleet/pull/143)
+  carries managed DerivedData shadow history through the reader grant.
+  [LayerFleet #145](https://github.com/layercompute/layerfleet/pull/145)
+  deployed a bounded opt-in multipart publication mode. The
+  [production pair](docs/evidence/layerfleet-compiler-snapshot-20261203.md#production-multipart-upload-comparison)
+  saved 3.090 s on upload and used 63 requests instead of 32. Keep the
+  standard mode and measure connection and R2 acknowledgement separately.
+  [LayerFleet #146](https://github.com/layercompute/layerfleet/pull/146)
+  deployed the dependency-archive bypass per iOS build. The fresh Relay
+  canary reported zero archive restore time and matched both JavaScript
+  digests. A CocoaPods CDN timeout and retry raised setup to 379.826 s.
+  Qualify the consumer flag on Relay's actual Xcode Cloud native gate.
+  [LayerFleet #148](https://github.com/layercompute/layerfleet/pull/148)
+  separates dependency archive download and unpack in PostHog.
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
