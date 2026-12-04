@@ -36,19 +36,14 @@ func (store *Store) Maintain(ctx context.Context) (MaintenanceResult, error) {
 	if err != nil {
 		return result, err
 	}
-	for _, upload := range expiredUploads {
-		if err := store.blobs.Delete(ctx, upload.objectKey); err != nil {
-			return result, store.safeError("delete expired cloud staged object", err)
-		}
-		deleted, err := store.database.ExecContext(ctx, `
-			DELETE FROM layercache_uploads_v1
-			WHERE upload_id = $1 AND project_id = $2 AND expires_at <= $3`,
-			upload.id, store.config.Project, now)
+	for _, uploadID := range expiredUploads {
+		deleted, err := store.deleteStagedUpload(ctx, uploadID, "", now)
 		if err != nil {
-			return result, store.safeError("delete expired cloud upload record", err)
+			return result, err
 		}
-		count, _ := deleted.RowsAffected()
-		result.ExpiredUploads += int(count)
+		if deleted {
+			result.ExpiredUploads++
+		}
 	}
 
 	if err = store.maintainRetained(ctx); err != nil {
@@ -94,14 +89,9 @@ func (store *Store) RunMaintenance(ctx context.Context, interval time.Duration) 
 	}
 }
 
-type expiredUpload struct {
-	id        string
-	objectKey string
-}
-
-func (store *Store) expiredUploads(ctx context.Context, now time.Time, limit int) ([]expiredUpload, error) {
+func (store *Store) expiredUploads(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	rows, err := store.database.QueryContext(ctx, `
-		SELECT upload_id, object_key
+		SELECT upload_id
 		FROM layercache_uploads_v1
 		WHERE project_id = $1 AND expires_at <= $2
 		ORDER BY expires_at
@@ -110,18 +100,78 @@ func (store *Store) expiredUploads(ctx context.Context, now time.Time, limit int
 		return nil, store.safeError("list expired cloud uploads", err)
 	}
 	defer rows.Close()
-	var uploads []expiredUpload
+	var uploads []string
 	for rows.Next() {
-		var upload expiredUpload
-		if err := rows.Scan(&upload.id, &upload.objectKey); err != nil {
+		var uploadID string
+		if err := rows.Scan(&uploadID); err != nil {
 			return nil, store.safeError("decode expired cloud upload", err)
 		}
-		uploads = append(uploads, upload)
+		uploads = append(uploads, uploadID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, store.safeError("iterate expired cloud uploads", err)
 	}
 	return uploads, nil
+}
+
+func (store *Store) discardStage(uploadID, objectKey string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = store.deleteStagedUpload(ctx, uploadID, objectKey, time.Time{})
+}
+
+// Request cleanup may discard its own stage immediately. Maintenance supplies
+// its scan cutoff and rechecks expiry under the same locks as publication.
+func (store *Store) deleteStagedUpload(ctx context.Context, uploadID, ownedObjectKey string, cutoff time.Time) (bool, error) {
+	tx, err := store.database.BeginTx(ctx, nil)
+	if err != nil {
+		return false, store.safeError("begin cloud stage cleanup", err)
+	}
+	defer tx.Rollback()
+	if _, err := store.lockProject(ctx, tx); err != nil {
+		return false, err
+	}
+	var objectKey string
+	var expiresAt time.Time
+	var receiptID sql.NullString
+	err = tx.QueryRowContext(ctx, `
+		SELECT object_key, expires_at, retained_receipt_id
+		FROM layercache_uploads_v1 WHERE project_id = $1 AND upload_id = $2 FOR UPDATE`,
+		store.config.Project, uploadID).Scan(&objectKey, &expiresAt, &receiptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A proxy stream can finish writing after its expired row was collected.
+		if ownedObjectKey != "" {
+			return false, store.safeError("delete orphaned cloud staged object", store.blobs.Delete(ctx, ownedObjectKey))
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, store.safeError("lock cloud stage for cleanup", err)
+	}
+	if !cutoff.IsZero() && expiresAt.After(cutoff) {
+		return false, nil
+	}
+	// Keep the staging row and any retained reservation when deletion fails.
+	if err := store.blobs.Delete(ctx, objectKey); err != nil {
+		return false, store.safeError("delete cloud staged object", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM layercache_uploads_v1 WHERE project_id = $1 AND upload_id = $2`,
+		store.config.Project, uploadID); err != nil {
+		return false, store.safeError("delete cloud staged upload record", err)
+	}
+	if receiptID.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE layercache_retained_receipts_v1 SET reserved_bytes = 0, staging_active = false
+			WHERE project_id = $1 AND receipt_id = $2 AND state IN ('published', 'expired', 'revoked')`,
+			store.config.Project, receiptID.String); err != nil {
+			return false, store.safeError("release retained stage reservation", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, store.safeError("commit cloud stage cleanup", err)
+	}
+	return true, nil
 }
 
 func (store *Store) expirePromotionLeases(ctx context.Context, now time.Time) (int, error) {
