@@ -174,6 +174,9 @@ func runVMRoute(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		}
 		environment["LAYER_CACHE_METRO_URL"] = endpoint + "/v1/metro-cache"
 		environment["LAYER_CACHE_METRO_TOKEN"] = token
+		if *readOnly {
+			environment["LAYER_CACHE_METRO_READ_ONLY"] = "1"
+		}
 	}
 	response := vmRouteResponse{
 		Endpoint: endpoint, Project: cfg.ProjectID, Compatibility: selectedCompatibility,

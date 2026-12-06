@@ -578,12 +578,26 @@ func TestVMRouteIssuesOnlyScopedMetroCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Environment) != 3 || result.Environment["LAYER_CACHE_METRO_URL"] != "http://127.0.0.1:17437/v1/metro-cache" ||
+	if len(result.Environment) != 4 || result.Environment["LAYER_CACHE_METRO_READ_ONLY"] != "1" ||
+		result.Environment["LAYER_CACHE_METRO_URL"] != "http://127.0.0.1:17437/v1/metro-cache" ||
 		claims.RunID != result.Environment["LAYER_CACHE_RUN_ID"] || claims.Integration != "metro" ||
 		claims.Project != cfg.ProjectID || claims.Compatibility != cfg.CompatibilityID ||
 		!claims.Allows(access.CapabilityRead) || claims.Allows(access.CapabilityWrite) ||
 		!claims.ExpiresAt.After(now) || claims.ExpiresAt.After(now.Add(5*time.Minute)) {
 		t.Fatal("Metro VM route did not issue isolated and expiring read-only authority")
+	}
+
+	stdout, _ = runCLI(t, append(args, "--read-only=false")...)
+	result = vmRouteResponse{}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = access.ParseCapabilityToken(cfg.LocalToken, result.Environment["LAYER_CACHE_METRO_TOKEN"], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, readOnly := result.Environment["LAYER_CACHE_METRO_READ_ONLY"]; readOnly || !claims.Allows(access.CapabilityWrite) {
+		t.Fatal("writable Metro route did not preserve publication authority and the legacy environment")
 	}
 }
 
