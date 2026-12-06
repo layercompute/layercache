@@ -886,6 +886,24 @@ records the proposal; implementation and actual-device savings remain open.
   [Native proof](https://github.com/relayphone/relay/actions/runs/47583669828/artifacts/15959629548)
   Measure CocoaPods retries, placement and build-lock wait together,
   source checkout phases, and whole-gate latency across routine runs.
+  December 6 follow-up: reduce the native gate's setup and app compile time.
+  Relay owns setup and required gate coverage. LayerFleet owns worker reuse
+  and timing. LayerCache owns cache qualification and the cost comparison.
+  Production setup timing is live for Relay simulator test builds. Seven
+  joined gates spent 94–100 s in pnpm, 92–100 s in CocoaPods, and 207–214 s
+  compiling the Release app. On two fresh Macs, the scoped frozen install
+  saved 37 s in pnpm and 36.23 s in the build command. Both builds matched
+  the resolved pod graph and JavaScript digests. Qualify the full native
+  suite and whole-job tail before adopting the filter in the gate. Include
+  install scope in warm setup invalidation. The observed warm handoff across
+  source revisions took 268 s for the complete gate, down from 555 s on the
+  preceding lease. The same-source repeat across a bundle base change took
+  85.71 s versus 481.63 s for the fresh build, with remote cache reads
+  disabled. Measure how often ready Macs can reuse the checkout and DerivedData
+  without adding placement wait. Profile the CocoaPods installer and Release
+  Xcode tasks to choose the next cold-path cache experiment.
+  [LayerFleet #163](https://github.com/layercompute/layerfleet/pull/163) ·
+  [Native gate and hosted benchmarks](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-native-gate-setup-and-app-compilation-december-6)
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
