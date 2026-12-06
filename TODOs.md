@@ -22,6 +22,21 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Qualify shared Metro transforms under concurrent mobile development.**
+  Owner: LayerCache with the Mirae and Relay app owners. Let Linux worktrees
+  reuse safe transforms without delaying Metro or mixing session-specific
+  configuration. The December 6 beta.15 remote-host trial preserved bundle
+  bytes and renewed a route during a live read. The tested SSH path recorded
+  821 failed reads and 5,368 denied writes from a read-only reader. The next
+  candidate exposes the read-only grant to adapters that skip publication and
+  bound outstanding requests. In a direct Hetzner-to-Boat test with matching
+  configuration, Mirae clinician produced identical Boat bundles in 22.03s
+  bypassing the cache and 20.63s with a warm remote cache. Concurrent readers
+  accepted 2,438 transforms and performed zero PUTs while retaining their
+  respective bundle digests. Network failures still fell back to local work.
+  Repeat with distinct service origins and additional matched samples before
+  enabling routine use.
+
 - [ ] **Qualify test-result reuse before runner allocation.**
   Owner: LayerCache CI integrations with adopting CI owners. A hosted pilot
   verified an exact remote result before scheduling Chromium and ran the same
