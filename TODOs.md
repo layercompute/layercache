@@ -851,10 +851,26 @@ records the proposal; implementation and actual-device savings remain open.
   on-demand reads on Core 1.17.0 in Xcode Cloud. The matched builds kept the
   lock graph and JavaScript outputs. The
   [queue and source trace](docs/evidence/layerfleet-compiler-snapshot-20261203.md#native-gate-queue-and-source-checkout)
-  ties the 339 s wait to two builds on the same Mac. It records the
-  bounded reservation, source phase telemetry and shared-base preservation
-  candidates. Qualify Relay's required gate and deploy the LayerFleet
-  observations before comparing fleet-wide tails.
+  ties the 339 s wait to two builds on the same Mac. Relay enabled the
+  bounded reservation and on-demand PostHog specs on main at `0df3f81e`.
+  LayerFleet shipped source phase telemetry and shared-base preservation
+  at `83e3f99`. Its fresh Relay canary `bmx9hkqod7fa324` recorded 8.664 s
+  of source checkout and 5.622 s downloading 151,624,310 bytes.
+  [Relay #2496](https://github.com/relayphone/relay/pull/2496) ·
+  [LayerFleet #155](https://github.com/layercompute/layerfleet/pull/155) ·
+  [LayerFleet production publish](https://github.com/layercompute/layerfleet/actions/runs/47425700840)
+  Relay reused test products on the build lease and removed the controller
+  archive round trip on main at `bbff5e491`. A later main OTA gate tested
+  source `51e63a1e` with build `bmxb25w2a464fb2`. The reserved worker
+  waited 1 ms for the build lock. CocoaPods Core 1.17.0 used on-demand specs
+  and installed in 97 s on its first attempt. All 104 reported tests
+  passed. The job retained a valid xcresult and released the lease.
+  [Relay #2528](https://github.com/relayphone/relay/pull/2528) ·
+  [Relay #2532](https://github.com/relayphone/relay/pull/2532) ·
+  [Main OTA gate](https://github.com/relayphone/relay/actions/runs/47583669828/job/145873778919) ·
+  [Native proof](https://github.com/relayphone/relay/actions/runs/47583669828/artifacts/15959629548)
+  Measure CocoaPods retries, placement and build-lock wait together,
+  source checkout phases, and whole-gate latency across routine runs.
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
