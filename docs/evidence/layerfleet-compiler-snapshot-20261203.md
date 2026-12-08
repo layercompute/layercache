@@ -608,8 +608,9 @@ Release app compilation took 145.550 s and test product preparation took
 The retained proof records `mobile-and-root`, the same source tree, both
 JavaScript digests, the 150-pod lock graph, and all 109 test IDs as in the
 pre-merge qualification. The workflow recorded a passing check on the
-tested SHA, retained the original xcresult, and released the lease. This was
-a previously used Mac distinct from the manual qualification worker.
+tested SHA, retained the original xcresult, and released the lease. It ran
+on a different Mac from the manual qualification. pnpm store warmth was
+unmeasured on the main run.
 [Main gate](https://github.com/relayphone/relay/actions/runs/48041386981/job/147391624962) ·
 [Main native proof](https://github.com/relayphone/relay/actions/runs/48041386981/artifacts/16159452993) ·
 [Main build in PostHog](https://us.posthog.com/project/771702/events/b81b3965-943a-4131-9b3b-b096224fc10f/2026-12-08T10%3A41%3A55.878000Z?event=layerfleet_backend_operation)
