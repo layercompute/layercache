@@ -904,6 +904,16 @@ records the proposal; implementation and actual-device savings remain open.
   Xcode tasks to choose the next cold-path cache experiment.
   [LayerFleet #163](https://github.com/layercompute/layerfleet/pull/163) ·
   [Native gate and hosted benchmarks](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-native-gate-setup-and-app-compilation-december-6)
+  December 8 rollout, owned by Relay CI: the scoped frozen install merged in
+  [Relay #2811](https://github.com/relayphone/relay/pull/2811) as `36cbcc7b`.
+  The exact PR head passed all 109 tests on an owned Mac and matched the
+  baseline pod graph and JavaScript digests. The checked-main gate passed the
+  same 109 tests on the merge commit and retained the scoped setup evidence.
+  PostHog matched the 2 s pnpm install and 49.153 s setup for the main build.
+  Continue measuring whole-job tails across comparable worker and placement
+  cohorts.
+  [Rollout evidence](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-scoped-install-rollout-december-8) ·
+  [Main gate](https://github.com/relayphone/relay/actions/runs/48041386981)
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and

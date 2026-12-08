@@ -570,3 +570,46 @@ timing summary aggregates task durations with parallel overlap. Compare its
 categories with elapsed app time and use an activity log for critical-path
 analysis. The Debug test build is a separate target and remains part of the gate.
 [Apple's Xcode build timing guidance](https://developer.apple.com/documentation/xcode/improving-the-speed-of-incremental-builds)
+
+## Relay scoped install rollout, December 8
+
+Relay #2811 opts the native gate into the scoped frozen pnpm install. The
+effective install scope participates in prebuild invalidation. The setup
+fixture verifies the exact pnpm arguments, warm reuse, and rollback after
+an interrupted prebuild. The native proof retains the scope and install time.
+[Relay #2811](https://github.com/relayphone/relay/pull/2811)
+
+The exact PR head `966c8319` passed Relay's required Check. Its separate
+GitHub native job stopped at placement because the Xcode Cloud budget was
+exhausted. The manual qualification used the workflow's pinned CLI and
+Release build arguments, an owned-only lease, and Relay's native test helper. The
+helper bound the source tree, lease, Mac, simulator, test products, and
+JavaScript digest. It ran all 109 tests and retained a valid xcresult. The
+lease was released. The squash merge `36cbcc7b` has the same source tree.
+[Required Check](https://github.com/relayphone/relay/actions/runs/48034535795/job/147373427803) ·
+[Xcode Cloud PR job](https://github.com/relayphone/relay/actions/runs/48034535748/job/147367804673) ·
+[Owned PR build in PostHog](https://us.posthog.com/project/771702/events/1467bc57-0846-407a-88f0-a722fe262bcd/2026-12-08T10%3A20%3A18.219000Z?event=layerfleet_backend_operation)
+
+The scoped install spent 5 s in pnpm and 70 s in CocoaPods on the already used
+worker. The build took 301 s and XCTest took 84 s. It matched the preceding
+full-workspace owned gate's 109 test IDs, both JavaScript digests, and
+150-pod lock graph. Successive runs share local state. Their elapsed times
+cannot isolate the filter's effect. Use the December 6 fresh-worker pair
+above to estimate the savings on a cold install.
+[Full workspace owned proof](https://github.com/relayphone/relay/actions/runs/48035317431/artifacts/16157665441)
+
+The checked-main workflow built the merge revision `36cbcc7b` as
+`bmxekepok09cdaa`. The native job took 430 s, with 3 s for owned placement,
+293 s for the build step, and 104 s for the test step. The worker spent
+49.153 s in setup, including 2 s in pnpm and 42 s in one CocoaPods attempt.
+Release app compilation took 145.550 s and test product preparation took
+33.485 s. PostHog matched the build, pnpm, CocoaPods, and app timings.
+
+The retained proof records `mobile-and-root`, the same source tree, both
+JavaScript digests, the 150-pod lock graph, and all 109 test IDs as in the
+pre-merge qualification. The workflow recorded a passing check on the
+tested SHA, retained the original xcresult, and released the lease. This was
+a previously used Mac distinct from the manual qualification worker.
+[Main gate](https://github.com/relayphone/relay/actions/runs/48041386981/job/147391624962) ·
+[Main native proof](https://github.com/relayphone/relay/actions/runs/48041386981/artifacts/16159452993) ·
+[Main build in PostHog](https://us.posthog.com/project/771702/events/b81b3965-943a-4131-9b3b-b096224fc10f/2026-12-08T10%3A41%3A55.878000Z?event=layerfleet_backend_operation)
