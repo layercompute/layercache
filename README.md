@@ -536,6 +536,8 @@ For Metro across hosts, give parallel worktrees a route to the same Local Cache 
 
 Transfer the protected response to the client. A Metro config that supports `LAYER_CACHE_METRO_ROUTE_FILE` takes the absolute path and can load a renewed file after an atomic replacement. Other opted-in Metro configs take `LAYER_CACHE_METRO_URL` and `LAYER_CACHE_METRO_TOKEN` from the response's `environment` object and need a restart when the credential changes. Keep the SSH forward open while Metro is running. Stop the forward and remove the credential copies when finished.
 
+Issue a reader with `--read-only`. The response also sets `LAYER_CACHE_METRO_READ_ONLY=1` so clients can skip publication while the cache host enforces the read grant.
+
 ## Run reports and ROI
 
 `layercache run` prints its run ID after the child command exits. Use that ID to read a report:

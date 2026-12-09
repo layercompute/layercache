@@ -456,3 +456,161 @@ resource scale. Confirm the whole-command and tail results before using
 that estimate for admission. Once repeated readers justify publication,
 measure missing content-addressed compiler blobs and required restore
 bytes before changing transfer concurrency again.
+
+## Relay native gate setup and app compilation, December 6
+
+LayerFleet #163 emits setup subphases for Relay iOS simulator test builds.
+Build IDs in seven reserved Relay native-gate receipts joined to terminal
+PostHog events. Setup ranged from 200.6 to 209.1 s. pnpm took 94–100 s,
+CocoaPods took 92–100 s on the first attempt, and app compilation took
+207.3–214.3 s. Unattributed setup stayed below 0.5 s. Worker build-lock
+wait was 1 ms and source checkout took 7.6–8.5 s in these seven gates.
+[LayerFleet #163](https://github.com/layercompute/layerfleet/pull/163) ·
+[Production deployment](https://github.com/layercompute/layerfleet/actions/runs/47591686027) ·
+[Latest terminal event](https://us.posthog.com/project/771702/events/bf238dea-daca-4e62-bdca-11508522fadb/2026-12-06T22%3A52%3A18.556000Z?event=layerfleet_backend_operation)
+
+| Elapsed time in seconds | Latest main OTA gate | Preceding lease | Warm lease |
+| --- | ---: | ---: | ---: |
+| Complete GitHub job | 706 | 555 | 268 |
+| Placement step, including simulator boot | 110 | 101 | 97 |
+| Compile step, including test products | 492 | 360 | 92 |
+| Setup within compile step | 204.067 | 64.239 | 2.029 |
+| Release app compilation within compile step | 207.298 | 215.270 | 39.422 |
+| Native test step | 55 | 59 | 57 |
+
+The preceding and warm leases ran sequentially on one Mac using different
+Relay source revisions. The warm reservation was already waiting 34 s before
+the preceding lease released. CocoaPods reported local reuse. All 108 reported
+tests passed, and the test proof verified the JavaScript digest. This is an
+observed handoff across revisions. It measures the potential of keeping the
+checkout and DerivedData warm while using the existing lease policy.
+[Latest main gate](https://github.com/relayphone/relay/actions/runs/47711585929/job/146278457375) ·
+[Preceding gate](https://github.com/relayphone/relay/actions/runs/47677356153/job/146170316097) ·
+[Warm gate](https://github.com/relayphone/relay/actions/runs/47678231658/job/146173047235) ·
+[Warm terminal event](https://us.posthog.com/project/771702/events/d04d8f24-dc76-4164-b75d-c31d98c28e10/2026-12-06T17%3A21%3A30.053000Z?event=layerfleet_backend_operation)
+
+### Scoped pnpm install on fresh workers
+
+Both reservations ran Relay `4d11a0da12f9a304913201f5d375b69ac6a3b7d9`
+on newly claimed 12-core, 64 GB Xcode Cloud Macs with Xcode 27.2 (27B52)
+and the same published LayerFleet CLI and worker. Both disabled dependency
+and DerivedData archives and built the Release app and native test products.
+The candidate changed only the frozen pnpm install in the setup command,
+adding `--filter phone-app --filter '@phone-app/mobile...' --fail-if-no-match`.
+
+| Elapsed time in seconds | Full workspace | Root and mobile dependency graph |
+| --- | ---: | ---: |
+| Timed reservation command | 295.97 | 65.04 |
+| Timed build command | 481.63 | 445.40 |
+| Worker, including build queue | 476.670 | 439.914 |
+| Source checkout | 8.256 | 8.277 |
+| Setup | 200.305 | 161.072 |
+| Frozen pnpm install | 90 | 53 |
+| CocoaPods install | 103 | 100 |
+| Release app compilation | 208.055 | 209.977 |
+| Test product preparation | 47.350 | 47.689 |
+| pnpm packages downloaded | 1,350 | 931 |
+| pnpm packages added | 1,354 | 931 |
+
+The scoped install saved 37 s in pnpm and 36.23 s in the build command.
+Placement differed by 231 s independently of the setup change, including
+provider claim timeouts in earlier reservation attempts. Both successful
+builds reported 1 ms of worker build-lock wait. PostHog matched the build
+IDs, scoped source fingerprint, stage times, and one CocoaPods attempt each.
+[Full workspace event](https://us.posthog.com/project/771702/events/bdf6a5e1-2625-4f34-9929-4ce768e11ed6/2026-12-06T23%3A22%3A09.911000Z?event=layerfleet_backend_operation) ·
+[Scoped install event](https://us.posthog.com/project/771702/events/cf09c10a-e4cd-47e0-8713-a767728433de/2026-12-06T23%3A22%3A06.941000Z?event=layerfleet_backend_operation)
+
+Both builds produced the same source identity, 150-pod list, normalized
+Podfile.lock hash, and both JavaScript digests. Both returned retained app
+and test product receipts. The ZIP digests differ. This is one build-only
+pair and XCTest remains to be run for the scoped install. Before changing the
+gate, qualify the full suite on an exact PR head, compare whole-job tails,
+and include install scope in the warm setup fingerprint.
+
+### Warm build of the same revision after a bundle base change
+
+The full-workspace control repeated the build on its existing lease.
+LayerFleet changed the source bundle base from `4d11a0da` to `e9c83b02`
+and the synthetic checkout commit from `ebc87b3c` to `8b5110ee`.
+The authored revision, source tree, both CLI and PostHog source fingerprints,
+normalized pod graph and JavaScript digests matched. CocoaPods reported
+local reuse, and both dependency and DerivedData archives stayed disabled.
+
+| Elapsed time in seconds | Fresh control | Same lease, warm repeat |
+| --- | ---: | ---: |
+| Timed build command | 481.63 | 85.71 |
+| Worker, including build queue | 476.670 | 80.972 |
+| Source checkout | 8.256 | 8.520 |
+| Setup | 200.305 | 2.035 |
+| Release app compilation | 208.055 | 39.666 |
+| Test product preparation | 47.350 | 17.990 |
+
+The same-lease repeat saved 395.92 s in the build command and preserved
+local incremental reuse across the observed bundle base change. The trial
+produced retained app and test products with compiler snapshot restore
+disabled. All benchmark reservations were released.
+[Warm repeat event](https://us.posthog.com/project/771702/events/64de7d79-72b9-49c8-9ef0-85bc2a0dbded/2026-12-06T23%3A23%3A42.500000Z?event=layerfleet_backend_operation)
+
+### CocoaPods and Xcode attribution
+
+The fresh control's 103 s CocoaPods attempt streamed its progress to the
+build log. At about four seconds per poll, dependency analysis took about
+16 s and the dependency download and installation phase took about 76 s.
+Project generation and integration appeared in the same poll. The phase
+timings include local installation work and output buffering. The explicit
+Git and vendor archive transfer messages appeared before the dependency
+installation interval. Time transfers and installation before choosing which
+inputs to seed. Keep the resolver, code generation, and install hooks in any
+seed trial.
+
+For cold app compilation, collect Xcode's `-showBuildTimingSummary` from
+the Release app invocation. LayerFleet currently exposes the elapsed app build
+and raw log. The retained xcresult comes from `test-without-building`. Xcode's
+timing summary aggregates task durations with parallel overlap. Compare its
+categories with elapsed app time and use an activity log for critical-path
+analysis. The Debug test build is a separate target and remains part of the gate.
+[Apple's Xcode build timing guidance](https://developer.apple.com/documentation/xcode/improving-the-speed-of-incremental-builds)
+
+## Relay scoped install rollout, December 8
+
+Relay #2811 opts the native gate into the scoped frozen pnpm install. The
+effective install scope participates in prebuild invalidation. The setup
+fixture verifies the exact pnpm arguments, warm reuse, and rollback after
+an interrupted prebuild. The native proof retains the scope and install time.
+[Relay #2811](https://github.com/relayphone/relay/pull/2811)
+
+The exact PR head `966c8319` passed Relay's required Check. Its separate
+GitHub native job stopped at placement because the Xcode Cloud budget was
+exhausted. The manual qualification used the workflow's pinned CLI and
+Release build arguments, an owned-only lease, and Relay's native test helper. The
+helper bound the source tree, lease, Mac, simulator, test products, and
+JavaScript digest. It ran all 109 tests and retained a valid xcresult. The
+lease was released. The squash merge `36cbcc7b` has the same source tree.
+[Required Check](https://github.com/relayphone/relay/actions/runs/48034535795/job/147373427803) ·
+[Xcode Cloud PR job](https://github.com/relayphone/relay/actions/runs/48034535748/job/147367804673) ·
+[Owned PR build in PostHog](https://us.posthog.com/project/771702/events/1467bc57-0846-407a-88f0-a722fe262bcd/2026-12-08T10%3A20%3A18.219000Z?event=layerfleet_backend_operation)
+
+The scoped install spent 5 s in pnpm and 70 s in CocoaPods on the already used
+worker. The build took 301 s and XCTest took 84 s. It matched the preceding
+full-workspace owned gate's 109 test IDs, both JavaScript digests, and
+150-pod lock graph. Successive runs share local state. Their elapsed times
+cannot isolate the filter's effect. Use the December 6 fresh-worker pair
+above to estimate the savings on a cold install.
+[Full workspace owned proof](https://github.com/relayphone/relay/actions/runs/48035317431/artifacts/16157665441)
+
+The checked-main workflow built the merge revision `36cbcc7b` as
+`bmxekepok09cdaa`. The native job took 430 s, with 3 s for owned placement,
+293 s for the build step, and 104 s for the test step. The worker spent
+49.153 s in setup, including 2 s in pnpm and 42 s in one CocoaPods attempt.
+Release app compilation took 145.550 s and test product preparation took
+33.485 s. PostHog matched the build, pnpm, CocoaPods, and app timings.
+
+The retained proof records `mobile-and-root`, the same source tree, both
+JavaScript digests, the 150-pod lock graph, and all 109 test IDs as in the
+pre-merge qualification. The workflow recorded a passing check on the
+tested SHA, retained the original xcresult, and released the lease. It ran
+on a different Mac from the manual qualification. pnpm store warmth was
+unmeasured on the main run.
+[Main gate](https://github.com/relayphone/relay/actions/runs/48041386981/job/147391624962) ·
+[Main native proof](https://github.com/relayphone/relay/actions/runs/48041386981/artifacts/16159452993) ·
+[Main build in PostHog](https://us.posthog.com/project/771702/events/b81b3965-943a-4131-9b3b-b096224fc10f/2026-12-08T10%3A41%3A55.878000Z?event=layerfleet_backend_operation)

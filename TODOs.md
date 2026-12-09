@@ -22,6 +22,21 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Qualify shared Metro transforms under concurrent mobile development.**
+  Owner: LayerCache with the Mirae and Relay app owners. Let Linux worktrees
+  reuse safe transforms without delaying Metro or mixing session-specific
+  configuration. The December 6 beta.15 remote-host trial preserved bundle
+  bytes and renewed a route during a live read. The tested SSH path recorded
+  821 failed reads and 5,368 denied writes from a read-only reader. The next
+  candidate exposes the read-only grant to adapters that skip publication and
+  bound outstanding requests. In a direct Hetzner-to-Boat test with matching
+  configuration, Mirae clinician produced identical Boat bundles in 22.03s
+  bypassing the cache and 20.63s with a warm remote cache. Concurrent readers
+  accepted 2,438 transforms and performed zero PUTs while retaining their
+  respective bundle digests. Network failures still fell back to local work.
+  Repeat with distinct service origins and additional matched samples before
+  enabling routine use.
+
 - [ ] **Qualify test-result reuse before runner allocation.**
   Owner: LayerCache CI integrations with adopting CI owners. A hosted pilot
   verified an exact remote result before scheduling Chromium and ran the same
@@ -867,10 +882,54 @@ records the proposal; implementation and actual-device savings remain open.
   on-demand reads on Core 1.17.0 in Xcode Cloud. The matched builds kept the
   lock graph and JavaScript outputs. The
   [queue and source trace](docs/evidence/layerfleet-compiler-snapshot-20261203.md#native-gate-queue-and-source-checkout)
-  ties the 339 s wait to two builds on the same Mac. It records the
-  bounded reservation, source phase telemetry and shared-base preservation
-  candidates. Qualify Relay's required gate and deploy the LayerFleet
-  observations before comparing fleet-wide tails.
+  ties the 339 s wait to two builds on the same Mac. Relay enabled the
+  bounded reservation and on-demand PostHog specs on main at `0df3f81e`.
+  LayerFleet shipped source phase telemetry and shared-base preservation
+  at `83e3f99`. Its fresh Relay canary `bmx9hkqod7fa324` recorded 8.664 s
+  of source checkout and 5.622 s downloading 151,624,310 bytes.
+  [Relay #2496](https://github.com/relayphone/relay/pull/2496) ·
+  [LayerFleet #155](https://github.com/layercompute/layerfleet/pull/155) ·
+  [LayerFleet production publish](https://github.com/layercompute/layerfleet/actions/runs/47425700840)
+  Relay reused test products on the build lease and removed the controller
+  archive round trip on main at `bbff5e491`. A later main OTA gate tested
+  source `51e63a1e` with build `bmxb25w2a464fb2`. The reserved worker
+  waited 1 ms for the build lock. CocoaPods Core 1.17.0 used on-demand specs
+  and installed in 97 s on its first attempt. All 104 reported tests
+  passed. The job retained a valid xcresult and released the lease.
+  [Relay #2528](https://github.com/relayphone/relay/pull/2528) ·
+  [Relay #2532](https://github.com/relayphone/relay/pull/2532) ·
+  [Main OTA gate](https://github.com/relayphone/relay/actions/runs/47583669828/job/145873778919) ·
+  [Native proof](https://github.com/relayphone/relay/actions/runs/47583669828/artifacts/15959629548)
+  Measure CocoaPods retries, placement and build-lock wait together,
+  source checkout phases, and whole-gate latency across routine runs.
+  December 6 follow-up: reduce the native gate's setup and app compile time.
+  Relay owns setup and required gate coverage. LayerFleet owns worker reuse
+  and timing. LayerCache owns cache qualification and the cost comparison.
+  Production setup timing is live for Relay simulator test builds. Seven
+  joined gates spent 94–100 s in pnpm, 92–100 s in CocoaPods, and 207–214 s
+  compiling the Release app. On two fresh Macs, the scoped frozen install
+  saved 37 s in pnpm and 36.23 s in the build command. Both builds matched
+  the resolved pod graph and JavaScript digests. Qualify the full native
+  suite and whole-job tail before adopting the filter in the gate. Include
+  install scope in warm setup invalidation. The observed warm handoff across
+  source revisions took 268 s for the complete gate, down from 555 s on the
+  preceding lease. The same-source repeat across a bundle base change took
+  85.71 s versus 481.63 s for the fresh build, with remote cache reads
+  disabled. Measure how often ready Macs can reuse the checkout and DerivedData
+  without adding placement wait. Profile the CocoaPods installer and Release
+  Xcode tasks to choose the next cold-path cache experiment.
+  [LayerFleet #163](https://github.com/layercompute/layerfleet/pull/163) ·
+  [Native gate and hosted benchmarks](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-native-gate-setup-and-app-compilation-december-6)
+  December 8 rollout, owned by Relay CI: the scoped frozen install merged in
+  [Relay #2811](https://github.com/relayphone/relay/pull/2811) as `36cbcc7b`.
+  The exact PR head passed all 109 tests on an owned Mac and matched the
+  baseline pod graph and JavaScript digests. The checked-main gate passed the
+  same 109 tests on the merge commit and retained the scoped setup evidence.
+  PostHog matched the 2 s pnpm install and 49.153 s setup for the main build.
+  Continue measuring whole-job tails across comparable worker and placement
+  cohorts.
+  [Rollout evidence](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-scoped-install-rollout-december-8) ·
+  [Main gate](https://github.com/relayphone/relay/actions/runs/48041386981)
   Measure R2 range throughput against the worker's measured ceiling and report
   hashing, decompression, materialization and peak disk separately. If whole
   archives still pay for themselves, test independently compressed chunks and
