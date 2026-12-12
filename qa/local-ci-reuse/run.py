@@ -88,6 +88,12 @@ class Experiment:
     def input(self, workspace, source="one", fail=False, dependency="dependency-one"):
         self.write_json(workspace / "packages/app/fixture.json", {"source": source, "fail": fail})
         self.write_json(workspace / "dependency.json", {"version": dependency})
+        # Source mutations model clean revisions in the disposable fixture repository.
+        self.execute([
+            "git", "-c", "user.name=LayerCache QA", "-c", "user.email=qa@layercache.dev",
+            "commit", "--quiet", "--allow-empty", "-m", "Set reuse inputs", "--",
+            "packages/app/fixture.json", "dependency.json",
+        ], workspace)
 
     @staticmethod
     def address():

@@ -43,12 +43,26 @@ func TestDiscoverNormalizesGitHubIdentityAndRefs(t *testing.T) {
 	}
 
 	runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	runGit(t, root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	first := identity
+	runGit(t, root, "commit", "--allow-empty", "-m", "same tree")
 	identity, err = project.Discover(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !identity.DefaultRefKnown || identity.DefaultRef != "refs/heads/trunk" {
 		t.Fatalf("discovered default ref = %#v", identity)
+	}
+	if identity.Git == nil || identity.Git.Dirty || !identity.Git.Valid(identity.Commit) || identity.Git.Tree != first.Git.Tree || identity.Git.DefaultCommit != first.Commit || len(identity.Git.Ancestors) != 1 || identity.Git.Ancestors[0] != first.Commit {
+		t.Fatalf("unexpected context: %+v", identity.Git)
+	}
+	runGit(t, root, "config", "status.showUntrackedFiles", "no")
+	if err := os.WriteFile(filepath.Join(root, "hidden"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identity, err = project.Discover(context.Background(), root)
+	if err != nil || !identity.Git.Dirty {
+		t.Fatalf("untracked file missing: %+v %v", identity.Git, err)
 	}
 }
 

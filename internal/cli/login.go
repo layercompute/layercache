@@ -21,6 +21,7 @@ import (
 	"github.com/layercache/layercache/internal/credentials"
 	"github.com/layercache/layercache/internal/execution"
 	"github.com/layercache/layercache/internal/githubauth"
+	"github.com/layercache/layercache/internal/project"
 )
 
 type capabilityExchange struct {
@@ -211,18 +212,22 @@ func exchangeGitHubCapabilityAt(ctx context.Context, baseURL string, cfg config.
 }
 
 type localRunContext struct {
+	Git          *project.GitContext
 	RunID        string
 	WorkspaceID  string
 	SourceCommit string
 }
 
 func exchangeGitHubCapabilityWithContext(ctx context.Context, baseURL string, cfg config.Config, githubToken string, runContext *localRunContext) (capabilityExchange, error) {
-	input := map[string]string{
+	input := map[string]any{
 		"project": cfg.ProjectID, "compatibility": cfg.CompatibilityID, "githubToken": githubToken,
 		"repository": cfg.ActionsRepository, "ref": cfg.ActionsRef, "defaultRef": cfg.ActionsDefaultRef,
 	}
 	if runContext != nil {
 		input["runId"], input["workspaceId"], input["sourceCommit"] = runContext.RunID, runContext.WorkspaceID, runContext.SourceCommit
+		if runContext.Git != nil {
+			input["git"] = runContext.Git
+		}
 	}
 	body, err := json.Marshal(input)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/layercache/layercache/internal/execution"
+	"github.com/layercache/layercache/internal/project"
 )
 
 type Capability string
@@ -48,6 +49,8 @@ type Claims struct {
 	Builder        string             `json:"builder,omitempty"`
 	Capabilities   []Capability       `json:"capabilities"`
 	ExpiresAt      time.Time          `json:"expiresAt"`
+
+	Git *project.GitContext `json:"git,omitempty"`
 }
 
 func (claims Claims) Allows(required Capability) bool {
@@ -114,6 +117,11 @@ func normalizeClaims(claims Claims, now time.Time) (Claims, error) {
 	claims.Ref = strings.TrimSpace(claims.Ref)
 	claims.DefaultRef = strings.TrimSpace(claims.DefaultRef)
 	claims.SourceCommit = strings.TrimSpace(claims.SourceCommit)
+	if claims.Git != nil {
+		if !claims.Git.Valid(claims.SourceCommit) || claims.SnapshotScope != nil || claims.Integration == "retained" {
+			return Claims{}, ErrInvalidToken
+		}
+	}
 	claims.RecipeDigest = strings.TrimSpace(claims.RecipeDigest)
 	claims.Target = strings.TrimSpace(claims.Target)
 	claims.Platform = strings.TrimSpace(claims.Platform)
@@ -163,6 +171,10 @@ func normalizeClaims(claims Claims, now time.Time) (Claims, error) {
 			return Claims{}, ErrInvalidToken
 		}
 		seen[capability] = struct{}{}
+	}
+	if claims.Git != nil && claims.Git.Dirty {
+		claims.Capabilities = []Capability{CapabilityRead}
+		return claims, nil
 	}
 	claims.Capabilities = claims.Capabilities[:0]
 	for capability := range seen {

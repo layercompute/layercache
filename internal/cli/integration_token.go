@@ -35,6 +35,7 @@ func mintLocalIntegrationCapability(ctx context.Context, cfg config.Config, inte
 		claims.Ref = discovered.Ref
 		claims.DefaultRef = discovered.DefaultRef
 		claims.SourceCommit = discovered.Commit
+		claims.Git = discovered.Git
 	}
 	token, err := access.MintCapabilityToken(cfg.LocalToken, claims, now)
 	return token, expiresAt, err
