@@ -118,6 +118,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		authority.Ref = discovered.Ref
 		authority.DefaultRef = discovered.DefaultRef
 		authority.SourceCommit = discovered.Commit
+		authority.Git = discovered.Git
 	}
 	authority.WorkspaceID = workspaceMeasurementIdentity(cfg.ProjectID, discoveredRoot, cfg.ProjectRoot)
 	if executionReport != nil {
@@ -133,7 +134,9 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			_, _ = fmt.Fprintln(stderr, "Layer Cache warning: hosted authentication unavailable; running without cache credentials")
 			return runCommandWithScopeBypass(ctx, commandArgs, stdout, stderr)
 		}
-		exchanged, authErr := exchangeGitHubCapabilityWithContext(ctx, cfg.TeamURL, scoped, token, &localRunContext{RunID: runID, WorkspaceID: authority.WorkspaceID, SourceCommit: authority.SourceCommit})
+		exchanged, authErr := exchangeGitHubCapabilityWithContext(ctx, cfg.TeamURL, scoped, token, &localRunContext{
+			RunID: runID, WorkspaceID: authority.WorkspaceID, SourceCommit: authority.SourceCommit, Git: authority.Git,
+		})
 		if authErr != nil || exchanged.RunID == "" || exchanged.WorkspaceID == "" || exchanged.NativeTokens["turbo"] == "" || exchanged.NativeTokens["actions"] == "" || exchanged.NativeTokens["nx"] == "" || exchanged.NativeTokens["gradle"] == "" {
 			_, _ = fmt.Fprintln(stderr, "Layer Cache warning: hosted run authority unavailable; running without cache credentials")
 			return runCommandWithScopeBypass(ctx, commandArgs, stdout, stderr)

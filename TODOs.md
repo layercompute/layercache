@@ -776,6 +776,14 @@ records the proposal; implementation and actual-device savings remain open.
 
 - [ ] **Make LayerFleet cache reuse faster than a fresh Relay build.**
   Owner: LayerFleet build orchestration and LayerCache storage/measurement.
+  December 12 Relay follow-up (LayerCache CLI and gateway owner). Bind local
+  cache runs to the checked-out tree, recent ancestry and known origin tip.
+  Require dirty runs to be read-only and preserve native compatibility keys.
+  [Discovery](internal/project/discovery.go) and [hosted exchange tests](internal/server/auth_local_run_test.go)
+  passed with `go test ./internal/project ./internal/access ./internal/cli ./internal/server`
+  on the feature branch. Relay's
+  production Android and iOS receipt probes reused exact builds across commits.
+  The LayerCache gateway rollout and protected main verification are pending.
   December 3 user outcome: shorten the whole command on rented Macs, including
   restore, packing, publication, retries and fresh fallback. The
   [November 28 Relay comparison](https://github.com/layercompute/layerfleet/blob/eb137ee54491e627388430f097b6668c65c995ea/docs/layercache-plan.md#L119-L137)

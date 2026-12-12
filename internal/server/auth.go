@@ -14,6 +14,7 @@ import (
 	"github.com/layercache/layercache/internal/compatibility"
 	"github.com/layercache/layercache/internal/execution"
 	"github.com/layercache/layercache/internal/githubauth"
+	"github.com/layercache/layercache/internal/project"
 	"github.com/layercache/layercache/internal/publicbuild"
 )
 
@@ -57,6 +58,8 @@ func (server *Server) githubCapabilityExchange(writer http.ResponseWriter, reque
 		RunID         string `json:"runId,omitempty"`
 		WorkspaceID   string `json:"workspaceId,omitempty"`
 		SourceCommit  string `json:"sourceCommit,omitempty"`
+
+		Git *project.GitContext `json:"git,omitempty"`
 	}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid capability exchange request"})
@@ -68,6 +71,10 @@ func (server *Server) githubCapabilityExchange(writer http.ResponseWriter, reque
 		return
 	}
 	localRun := input.RunID != "" || input.WorkspaceID != "" || input.SourceCommit != ""
+	if input.Git != nil && !input.Git.Valid(input.SourceCommit) {
+		server.writeCapabilityExchangeFailure(writer, request)
+		return
+	}
 	if localRun && (!validLocalRunNonce(input.RunID) || !validLocalWorkspace(input.WorkspaceID) || input.SourceCommit != "" && !immutableCommit(input.SourceCommit)) {
 		server.writeCapabilityExchangeFailure(writer, request)
 		return
@@ -103,6 +110,9 @@ func (server *Server) githubCapabilityExchange(writer http.ResponseWriter, reque
 		return
 	}
 	localRunID, workspaceID := "", ""
+	if input.Git != nil && input.Git.Dirty {
+		capabilities = []access.Capability{access.CapabilityRead}
+	}
 	if localRun {
 		// The caller controls its local context, never another member's run ID.
 		localRunID = "github-local:" + subject + ":" + input.RunID
@@ -112,6 +122,7 @@ func (server *Server) githubCapabilityExchange(writer http.ResponseWriter, reque
 	claims := access.Claims{
 		Subject: subject,
 		RunID:   localRunID, WorkspaceID: workspaceID, SourceCommit: input.SourceCommit,
+		Git:           input.Git,
 		Project:       server.config.ProjectID,
 		Compatibility: input.Compatibility,
 		Repository:    strings.ToLower(input.Repository), Ref: input.Ref, DefaultRef: input.DefaultRef,
