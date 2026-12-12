@@ -67,5 +67,11 @@ func cloneWorkspace(ctx context.Context, template, directory, seed string, itera
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(directory, "packages/app/fixture.json"), input, 0o600)
+	if err := os.WriteFile(filepath.Join(directory, "packages/app/fixture.json"), input, 0o600); err != nil {
+		return err
+	}
+	// Generate a clean producer before timing the build. Dirty runs only read caches.
+	_, _, err = execute(ctx, directory, "git", "-c", "user.name=Layer Cache QA", "-c", "user.email=qa@layercache.dev",
+		"commit", "--quiet", "-m", "Calibrated sample", "--", "packages/app/fixture.json")
+	return err
 }

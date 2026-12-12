@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -23,6 +24,34 @@ type Identity struct {
 	Ref               string
 	DefaultRef        string
 	DefaultRefKnown   bool
+	Git               *GitContext
+}
+
+// GitContext describes a local checkout. Only a provider can attest a branch tip.
+type GitContext struct {
+	Tree          string   `json:"tree"`
+	Dirty         bool     `json:"dirty"`
+	DefaultCommit string   `json:"defaultCommit,omitempty"`
+	Ancestors     []string `json:"ancestors,omitempty"`
+}
+
+func (g GitContext) Valid(commit string) bool {
+	validID := func(id string) bool {
+		if len(id) != len(commit) || (len(id) != 40 && len(id) != 64) {
+			return false
+		}
+		_, err := hex.DecodeString(id)
+		return err == nil
+	}
+	if !validID(commit) || !validID(g.Tree) || len(g.Ancestors) > 16 || (g.DefaultCommit != "" && !validID(g.DefaultCommit)) {
+		return false
+	}
+	for _, id := range g.Ancestors {
+		if !validID(id) || id == commit {
+			return false
+		}
+	}
+	return true
 }
 
 func Discover(ctx context.Context, directory string) (Identity, error) {
@@ -60,29 +89,36 @@ func Discover(ctx context.Context, directory string) (Identity, error) {
 	} else {
 		defaultRef = "refs/heads/main"
 	}
+	tree, err := git(ctx, root, "rev-parse", "--verify", commit+"^{tree}")
+	if err != nil {
+		return Identity{}, fmt.Errorf("discover source tree: %w", err)
+	}
+	status, statusErr := git(ctx, root, "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal")
+	gitContext := &GitContext{Tree: tree, Dirty: statusErr != nil || status != ""}
+	if defaultRefKnown {
+		gitContext.DefaultCommit, _ = git(ctx, root, "rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}")
+	}
+	if log, err := git(ctx, root, "rev-list", "--max-count=17", commit, "--"); err == nil {
+		if ids := strings.Fields(log); len(ids) > 1 {
+			gitContext.Ancestors = ids[1:]
+		}
+	}
+	identity := Identity{Root: root, Commit: commit, Ref: ref, DefaultRef: defaultRef, DefaultRefKnown: defaultRefKnown, Git: gitContext}
 	rawRemote, err := git(ctx, root, "remote", "get-url", "origin")
 	if err != nil {
 		localID, _ := git(ctx, root, "config", "--local", "--get", "layercache.project-id")
 		if !validLocalID(localID) {
 			localID = ""
 		}
-		return Identity{
-			Root: root, Project: localID, Commit: commit, Ref: ref,
-			DefaultRef: defaultRef, DefaultRefKnown: defaultRefKnown,
-		}, ErrNoRemote
+		identity.Project = localID
+		return identity, ErrNoRemote
 	}
 	projectID, actionsRepository, sourceRepository, err := normalizeRemote(rawRemote)
 	if err != nil {
-		return Identity{
-			Root: root, Commit: commit, Ref: ref,
-			DefaultRef: defaultRef, DefaultRefKnown: defaultRefKnown,
-		}, ErrNoRemote
+		return identity, ErrNoRemote
 	}
-	return Identity{
-		Root: root, Project: projectID, ActionsRepository: actionsRepository,
-		SourceRepository: sourceRepository, Commit: commit, Ref: ref,
-		DefaultRef: defaultRef, DefaultRefKnown: defaultRefKnown,
-	}, nil
+	identity.Project, identity.ActionsRepository, identity.SourceRepository = projectID, actionsRepository, sourceRepository
+	return identity, nil
 }
 
 func normalizeRemote(raw string) (string, string, string, error) {
@@ -147,7 +183,7 @@ func validPart(value string) bool {
 
 func git(ctx context.Context, directory string, arguments ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, arguments...)...)
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
 	output, err := command.Output()
 	if err != nil {
 		return "", err

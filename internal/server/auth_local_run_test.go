@@ -52,6 +52,29 @@ func TestGitHubLocalRunIssuesOnlyScopedNativeAuthority(t *testing.T) {
 			if len(result.NativeTokens) != 7 {
 				t.Fatal("native credential set incomplete")
 			}
+			t.Run("dirty checkout", func(t *testing.T) {
+				payload := map[string]any{"git": map[string]any{"tree": strings.Repeat("d", 40), "dirty": true}}
+				for k, v := range input {
+					payload[k] = v
+				}
+				body, _ := json.Marshal(payload)
+				response := httptest.NewRecorder()
+				instance.githubCapabilityExchange(response, httptest.NewRequest(http.MethodPost, "/v1/auth/github/exchange", bytes.NewReader(body)))
+				var dirty struct {
+					TeamToken    string
+					NativeTokens map[string]string
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &dirty); err != nil || len(dirty.NativeTokens) != 7 {
+					t.Fatalf("exchange=%d err=%v", response.Code, err)
+				}
+				dirty.NativeTokens["team"] = dirty.TeamToken
+				for name, token := range dirty.NativeTokens {
+					claims, err := access.ParseCapabilityToken(instance.config.LocalToken, token, time.Now())
+					if err != nil || claims.Git == nil || !claims.Git.Dirty || claims.Allows(access.CapabilityWrite) || !claims.Allows(access.CapabilityRead) {
+						t.Fatalf("bad permissions for %s: %v", name, err)
+					}
+				}
+			})
 			for name, mutate := range map[string]func(map[string]string){
 				"run traversal": func(m map[string]string) { m["runId"] = "github-actions:acme/widgets:run" },
 				"foreign workspace": func(m map[string]string) {
