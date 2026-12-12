@@ -1,5 +1,7 @@
 /bin/
 /dist/
+/qa/fixtures/turbo/packages/app/dist/
+/qa/fixtures/turbo-minimum/packages/app/dist/
 # The GitHub Action is shipped from checked-in bundles. Keep these exceptions
 # even if the general dist rule is widened later.
 !action/cache/dist/

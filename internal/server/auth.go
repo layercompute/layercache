@@ -65,8 +65,11 @@ func (server *Server) githubCapabilityExchange(writer http.ResponseWriter, reque
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid capability exchange request"})
 		return
 	}
+	// Detached local checkouts have no named branch. Bind the synthetic ref to
+	// the exact commit and require the complete local run context below.
+	detached := input.SourceCommit != "" && input.Ref == "refs/commits/"+input.SourceCommit
 	if err := rejectTrailingJSON(decoder); err != nil || input.Project != server.config.ProjectID || compatibility.Validate(input.Compatibility) != nil ||
-		!strings.EqualFold(input.Repository, server.config.ActionsRepository) || input.DefaultRef != server.config.ActionsDefaultRef || !validGitRef(input.Ref) {
+		!strings.EqualFold(input.Repository, server.config.ActionsRepository) || input.DefaultRef != server.config.ActionsDefaultRef || (!validGitRef(input.Ref) && !detached) {
 		server.writeCapabilityExchangeFailure(writer, request)
 		return
 	}
