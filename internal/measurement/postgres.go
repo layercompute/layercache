@@ -172,6 +172,10 @@ func (repository *PostgresRepository) initialize(ctx context.Context) error {
 			ON layercache_measurement_final_outcomes_v1 (
 				project_id, started_at_unix_seconds, started_at_nanosecond, run_id
 			)`,
+		`CREATE INDEX IF NOT EXISTS layercache_measurement_run_start_v1
+			ON layercache_measurement_final_outcomes_v1 (
+				project_id, run_id, started_at_unix_seconds, started_at_nanosecond
+			)`,
 		`CREATE TABLE IF NOT EXISTS layercache_measurement_turbo_observations_v1 (
 			sequence BIGSERIAL PRIMARY KEY,
 			project_id TEXT NOT NULL CHECK (octet_length(project_id) BETWEEN 1 AND 256),
@@ -453,18 +457,22 @@ func (repository *PostgresRepository) PeriodReport(from, to time.Time) (PeriodRe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), postgresOperationTimeout)
 	defer cancel()
+	// Start with indexed events inside the window. Exclude runs that began
+	// earlier, then replay each selected run's full graph, including late work.
 	query := `
-		WITH run_starts AS (
-			SELECT DISTINCT ON (run_id)
-				run_id, started_at_unix_seconds, started_at_nanosecond
+		WITH candidates AS (
+			SELECT DISTINCT run_id
 			FROM layercache_measurement_final_outcomes_v1
 			WHERE project_id = $1
-			ORDER BY run_id, started_at_unix_seconds, started_at_nanosecond
-		), selected_runs AS (
-			SELECT run_id
-			FROM run_starts
-			WHERE (started_at_unix_seconds, started_at_nanosecond) >= ($2::BIGINT, $3::INTEGER)
+				AND (started_at_unix_seconds, started_at_nanosecond) >= ($2::BIGINT, $3::INTEGER)
 				AND (started_at_unix_seconds, started_at_nanosecond) < ($4::BIGINT, $5::INTEGER)
+		), selected_runs AS (
+			SELECT run_id FROM candidates
+			WHERE NOT EXISTS (
+				SELECT 1 FROM layercache_measurement_final_outcomes_v1 AS earlier
+				WHERE earlier.project_id = $1 AND earlier.run_id = candidates.run_id
+					AND (earlier.started_at_unix_seconds, earlier.started_at_nanosecond) < ($2::BIGINT, $3::INTEGER)
+			)
 		)
 	` + postgresSelectOutcomes + ` AS outcomes
 		INNER JOIN selected_runs USING (run_id)

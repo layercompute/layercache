@@ -75,8 +75,27 @@ func TestGitHubLocalRunIssuesOnlyScopedNativeAuthority(t *testing.T) {
 					}
 				}
 			})
+			t.Run("detached checkout", func(t *testing.T) {
+				payload := map[string]any{"git": map[string]any{"tree": strings.Repeat("d", 40), "dirty": false}}
+				for k, v := range input {
+					payload[k] = v
+				}
+				payload["ref"] = "refs/commits/" + input["sourceCommit"]
+				body, _ := json.Marshal(payload)
+				response := httptest.NewRecorder()
+				instance.githubCapabilityExchange(response, httptest.NewRequest(http.MethodPost, "/v1/auth/github/exchange", bytes.NewReader(body)))
+				var detached struct{ NativeTokens map[string]string }
+				if err := json.Unmarshal(response.Body.Bytes(), &detached); err != nil || response.Code != http.StatusOK {
+					t.Fatalf("exchange=%d err=%v", response.Code, err)
+				}
+				claims, err := access.ParseCapabilityToken(instance.config.LocalToken, detached.NativeTokens["turbo"], time.Now())
+				if err != nil || claims.Ref != payload["ref"] || claims.SourceCommit != input["sourceCommit"] || claims.Allows(access.CapabilityWrite) != (role != "reader") {
+					t.Fatalf("incorrect detached authority: %v", err)
+				}
+			})
 			for name, mutate := range map[string]func(map[string]string){
-				"run traversal": func(m map[string]string) { m["runId"] = "github-actions:acme/widgets:run" },
+				"other detached commit": func(m map[string]string) { m["ref"] = "refs/commits/" + strings.Repeat("d", 40) },
+				"run traversal":         func(m map[string]string) { m["runId"] = "github-actions:acme/widgets:run" },
 				"foreign workspace": func(m map[string]string) {
 					m["workspaceId"] = "github-local:github:other:sha256:" + strings.Repeat("a", 64)
 				},

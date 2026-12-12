@@ -783,7 +783,12 @@ records the proposal; implementation and actual-device savings remain open.
   passed with `go test ./internal/project ./internal/access ./internal/cli ./internal/server`
   on the feature branch. Relay's
   production Android and iOS receipt probes reused exact builds across commits.
-  The LayerCache gateway rollout and protected main verification are pending.
+  [Gateway rollout](https://github.com/layercompute/layercache/commit/485acdede4dd82ef4d7d04422a114cbc0df6bf1f)
+  passed all five authenticated status probes and the Relay main clean-write
+  and dirty-read checks. Live detached checkouts and 24-hour report timeouts
+  need [exchange](internal/server/auth.go) and [query](internal/measurement/postgres.go)
+  follow-up. Verify detached commit identity and full-run report boundaries
+  before relying on weekly results. Protected main verification is pending.
   December 3 user outcome: shorten the whole command on rented Macs, including
   restore, packing, publication, retries and fresh fallback. The
   [November 28 Relay comparison](https://github.com/layercompute/layerfleet/blob/eb137ee54491e627388430f097b6668c65c995ea/docs/layercache-plan.md#L119-L137)
