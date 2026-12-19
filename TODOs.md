@@ -776,6 +776,20 @@ records the proposal; implementation and actual-device savings remain open.
 
 - [ ] **Make LayerFleet cache reuse faster than a fresh Relay build.**
   Owner: LayerFleet build orchestration and LayerCache storage/measurement.
+  December 19 follow-up with Relay CI. Reduce Release compilation and
+  CocoaPods time in the native gate. Compare complete owned simulator
+  runs from allocation through lease release with the same app inputs,
+  test selection and toolchain. Check pod resolution, JavaScript digests,
+  full XCTest results and retained archives. Distinguish warm local reuse
+  from changes that help a fresh worker. The
+  [December 8 rollout](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-scoped-install-rollout-december-8)
+  is historical context only.
+  [Relay #4281](https://github.com/relayphone/relay/pull/4281) merged as
+  `97a4d395` with 50 passing checks. The
+  [owned baseline](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-release-compilation-and-cocoapods-december-19)
+  passed 115 tests in 2,891 s including 468 s in CocoaPods and 1,926 s
+  in the Release app build. Measure the first and warm candidate gates
+  separately and retain worker disconnects in the comparison.
   December 12 Relay follow-up (LayerCache CLI and gateway owner). Bind local
   cache runs to the checked-out tree, recent ancestry and known origin tip.
   Require dirty runs to be read-only and preserve native compatibility keys.

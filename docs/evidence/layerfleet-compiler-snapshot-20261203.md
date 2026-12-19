@@ -614,3 +614,93 @@ unmeasured on the main run.
 [Main gate](https://github.com/relayphone/relay/actions/runs/48041386981/job/147391624962) ·
 [Main native proof](https://github.com/relayphone/relay/actions/runs/48041386981/artifacts/16159452993) ·
 [Main build in PostHog](https://us.posthog.com/project/771702/events/b81b3965-943a-4131-9b3b-b096224fc10f/2026-12-08T10%3A41%3A55.878000Z?event=layerfleet_backend_operation)
+
+## Relay Release compilation and CocoaPods, December 19
+
+The control uses [Relay main at d732498c06](https://github.com/relayphone/relay/commit/d732498c06ce6eaa106698b6a76258e146d177d8).
+[Relay #4281](https://github.com/relayphone/relay/pull/4281) changes setup,
+the simulator test Podfile helper and its regression tests. The app code,
+lockfile and test selection are identical. The candidate hashes all prebuild
+files in one Node process. For the test Podfile it keeps React Native's
+installation options, requests four CocoaPods download threads on attempt
+one and leaves retries serial. The [candidate](https://github.com/relayphone/relay/commit/3a0fb3ba536b837ca529d114a1b69ff5c892b2ce)
+enables Xcode compilation caching and diagnostic remarks in Release
+simulator Pods. The baseline compiler commands sampled during compilation
+showed no index writes, so the candidate leaves indexing unchanged.
+
+The local Linux comparison replayed both input collectors over the same
+candidate files. They emitted identical records for 173 files and five
+settings. The old collector took 7.093 s and the new collector took 0.146 s
+in one run. The setup script itself is an input, so switching revisions
+still causes one clean Expo prebuild. The Relay fixture checks the old
+record format and a binary asset edit.
+
+The manual comparison uses the [native gate](https://github.com/relayphone/relay/blob/d732498c06ce6eaa106698b6a76258e146d177d8/.github/workflows/native-ios-gate.yml)
+CLI with SHA-256 `752a9c1e257fdf1bb45023433efe7c428edc8ac35c51a1fe5f065e63f39c9916`.
+Measure from the owned lease request through release, including source
+transfer, Release build, test product preparation, evidence capture and
+the full native test helper. The Linux checkout and CLI installation,
+Actions runner queue and release callbacks are outside this interval.
+The gate disables remote dependency and DerivedData archives. Local pnpm,
+CocoaPods and Xcode state can survive between leases.
+
+The [merged change](https://github.com/relayphone/relay/commit/97a4d395696c0f20bee6eadb8c27dcac108a2670)
+matches all three candidate files. The 15 focused gate and setup tests
+passed, including a failed pod attempt followed by serial retry. All
+50 PR checks passed. The manual qualification uses the PR revision to
+keep unrelated changes on main out of the comparison.
+
+The control, build `bmxuy81ijffbd0c`, ran on a 12-core owned worker
+(`fed8fd98`) with Xcode 27.3 build `27C47` and an external SSD build
+root. The CLI reported two connection interruptions. The build continued
+on the same worker. Wall time includes both interruptions. A second build
+queued behind this one. This build waited 5 ms for the worker lock.
+
+| Elapsed time in seconds | Control |
+| --- | ---: |
+| Lease request through release | 2,891 |
+| Lease acquisition | 4 |
+| CLI build command | 2,741 |
+| Setup evidence capture | 5 |
+| Full XCTest helper | 140 |
+| Release lease and confirm cleanup | 1 |
+
+| Within the build command, seconds | Control |
+| --- | ---: |
+| Worker source fetch | 35.708 |
+| Worker setup | 611.874 |
+| pnpm within setup | 64 |
+| Prebuild fingerprint within setup | 12 |
+| Expo prebuild within setup | 66 |
+| CocoaPods within setup | 468 |
+| Release app build | 1,926.436 |
+| Test product preparation | 127.414 |
+
+The control downloaded one pnpm package and regenerated the iOS project.
+CocoaPods installed 154 pods in one attempt. The React Native timer
+reported 422 s before integration finished. Expo's module scanner reached
+its five-second timeout. The Release log included framework replacement
+for Hermes, React Native Dependencies and React Native Core, 918
+`CompileC` entries, 121 `SwiftCompile` entries and JavaScript bundling.
+These counts do not measure critical-path duration. No compiler cache
+hit remarks appeared. The control cannot isolate the effect of storage
+speed, host contention or connection interruptions.
+
+All 115 tests passed, including both PhoneLink tests. The helper checked
+the source tree, owned lease and simulator, retained product hashes and
+JavaScript binding. The original xcresult ZIP passed integrity checks.
+The CLI confirmed release at 22:36:17 UTC and a follow-up check found no
+lease. Xcode Cloud declined an independent placement at its monthly
+budget. The PostHog login had expired, so the timings here come from
+the CLI, worker receipt and setup log.
+
+Use the following SHA-256 values to check the next run. The pod graph
+omits the Podfile checksum. The test inventory hashes the sorted list
+of test IDs encoded with Python's default `json.dumps` and UTF-8.
+
+| Control input or output | SHA-256 |
+| --- | --- |
+| Normalized Podfile.lock | `68d993c433de6f21efd7b8a424a7bad6e8b9d98d0d49f89e093cfabc68091c0e` |
+| App JavaScript source | `ca18ceb29c9a8951d2959c557d3828ff05674df307e4dde0c618b8390aa53529` |
+| App JavaScript bundle | `4bdafc5564c561b5cf1e546b53adbdb5e3ff4593b0727207480ab5f524a03fa3` |
+| XCTest inventory | `9c19f849d1764c0f75b57bedd021c9b49bde0ab677d7021d4a178fda870d355d` |
