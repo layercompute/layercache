@@ -693,3 +693,14 @@ The CLI confirmed release at 22:36:17 UTC and a follow-up check found no
 lease. Xcode Cloud declined an independent placement at its monthly
 budget. The PostHog login had expired, so the timings here come from
 the CLI, worker receipt and setup log.
+
+Use the following SHA-256 values to check the next run. The pod graph
+omits the Podfile checksum. The test inventory hashes the sorted list
+of test IDs encoded with Python's default `json.dumps` and UTF-8.
+
+| Control input or output | SHA-256 |
+| --- | --- |
+| Normalized Podfile.lock | `68d993c433de6f21efd7b8a424a7bad6e8b9d98d0d49f89e093cfabc68091c0e` |
+| App JavaScript source | `ca18ceb29c9a8951d2959c557d3828ff05674df307e4dde0c618b8390aa53529` |
+| App JavaScript bundle | `4bdafc5564c561b5cf1e546b53adbdb5e3ff4593b0727207480ab5f524a03fa3` |
+| XCTest inventory | `9c19f849d1764c0f75b57bedd021c9b49bde0ab677d7021d4a178fda870d355d` |
