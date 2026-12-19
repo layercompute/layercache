@@ -707,29 +707,28 @@ of test IDs encoded with Python's default `json.dumps` and UTF-8.
 
 ## Relay candidate Release compilation and CocoaPods, December 20
 
-The candidate used the merged Relay revision
-`3a0fb3ba536b837ca529d114a1b69ff5c892b2ce`, the same pinned CLI,
-the same Release and PhoneCalls test commands, and the same owned Mac
-model. The updated daemon registered the Mac as
-`mac_dcf9537cde12` with worker hash
-`e98fec9db9bc5f55845aea57c512215366ed07184465a75a9b30887509ee5a22`.
-It had 12 CPUs, Xcode 27.3 build `27C47`, 24 GB free disk and no
-other build. The prior control used registration `mac_774157796e59`
-and worker hash `fed8fd98414e54122a990065f079cda8b8442d624167767aa56834290bfa0b4e`.
-The physical-device worker update changed the registration and enabled
-the LayerCache Xcode plugin. This comparison therefore combines the
-Relay change with the worker rollout.
+Build `bmxv0kcf133399e` used [Relay PR #4281](https://github.com/relayphone/relay/pull/4281)
+head `3a0fb3ba536b837ca529d114a1b69ff5c892b2ce`. Only the three PR
+files differ from the control. They match the squash merge, whose full
+tree also includes unrelated changes. Both runs used the pinned CLI,
+Release and PhoneCalls commands, 12 CPUs, Xcode 27.3 build `27C47` and
+the external SSD build root. The worker registration changed during an
+update from bundle `fed8fd98` to `e98fec9d`. At placement the new
+registration reported 24 GB free and no other build. These times come
+from CLI logs and worker receipts. The PostHog session had expired.
 
 | Elapsed time in seconds | Control | Candidate | Difference |
 | --- | ---: | ---: | ---: |
 | Lease through release | 2,891 | 951 | -1,940 (-67%) |
 | Lease acquisition | 4 | 125 | +121 |
 | Build operation | 2,741 | 739 | -2,002 (-73%) |
+| Setup evidence capture | 5 | 4 | -1 |
 | Full XCTest helper | 140 | 83 | -57 |
-| Build queue wait | 5 ms | 1 ms | -4 ms |
+| Lease release and confirmation | 1 | 0 | -1 |
 
 | Worker stage in seconds | Control | Candidate | Difference |
 | --- | ---: | ---: | ---: |
+| Build queue wait | 0.005 | 0.001 | -0.004 |
 | Source fetch | 35.708 | 10.490 | -25.218 |
 | Setup | 611.874 | 191.408 | -420.466 |
 | pnpm install | 64 | 6 | -58 |
@@ -745,23 +744,46 @@ the same 115-test inventory, passed every XCTest, retained the original
 xcresult and released the lease with an empty post-release lease view.
 The candidate archive passed ZIP and SHA-256 verification.
 
-The candidate's setup used the four-download CocoaPods option from #4281.
-Its setup recorded six seconds of pnpm and five seconds of Expo prebuild.
-The Release log recorded 1,117 cache-hit markers, 27 cache misses and
-936 replayed LayerCache compiler hits. The test-product log recorded six
-hits and 587 misses. The control had no LayerCache plugin flags and no
-replayed compiler hits because it ran before the worker update.
+Both runs installed all 154 pods in one attempt. The candidate allowed
+four concurrent downloads. React Native's inner installation timer fell
+from 422 to 170 seconds. Neither run skipped installation. The setup
+rows for pnpm, fingerprinting, prebuild and CocoaPods are included in
+setup. A zero in a whole-second timer can represent subsecond work.
 
-The candidate's 125-second lease acquisition was a simulator boot after
-the daemon update. The first attempted placement on the old registration
-was refused before compilation and released cleanly. The 951-second
-candidate total starts with the successful placement, so the failed
-attempt is excluded from the paired timing. The candidate had one
-temporary worker disconnect and resumed. The control had two.
+### Where the compiler cache helped and where it stalled
 
-This is the first successful end-to-end candidate comparison. It
-establishes a large gain for the combined worker rollout and Relay
-change. A clean same-worker control or an A/B run with the compiler
-plugin explicitly disabled is still required to attribute savings
-between CocoaPods parallelism, batched setup hashing, Xcode compiler
-reuse and the worker update.
+The control lacked plugin flags and replay messages. The candidate
+enabled the LayerCache plugin for both Xcode invocations. Xcode reported
+1,117 hits across 1,144 cacheable Release tasks (98%). The log included
+936 `replayed cache hit` messages. These overlap with the task counts.
+The log cannot separate all local Xcode hits from adapter hits.
+
+Test preparation grew by 63.371 s. Xcode reported only six hits across
+593 cacheable tasks (1%). Splitting the log at `** BUILD SUCCEEDED **`
+and grouping subsequent output by blank lines placed all 96
+`CAS error: deadlineExceeded(connectionError: nil)` warnings in
+`SwiftCachingUpload` blocks. Of 747 upload blocks, 88 with object output
+and eight with precompiled modules warned. The Release build had 180
+upload blocks and zero deadlines. Both test builds logged 511
+`SwiftCompile`, 209 `PrecompileModule` and 15 `CompileC` entries.
+
+The [worker timer](https://github.com/layercompute/layerfleet/blob/bf7d0d5c51192dc4067c328c0ff65c91e7d4ec17/packages/worker/src/Builds.ts#L913-L954)
+also includes project generation, packaging, hashing and uploading the
+required test archive. Individual cache calls lack timestamps. The
+warnings locate a problem on the cache write path, but their contribution
+to elapsed time is unknown. Measure these intervals separately and
+alternate test builds with and without the plugin on the same worker,
+keeping Release caching, source, toolchain and test selection fixed.
+Include the first write and subsequent warm reads in the comparison.
+
+The candidate requested its successful lease at 22:51:39 UTC and
+released it at 23:07:30 UTC on December 19. Acquisition included
+simulator boot. An earlier request to the old registration at 22:50:47
+failed before compilation and released cleanly. Including that request
+and the gap before retry gives 1,003 s through cleanup. The candidate
+resumed after one connection interruption and the control after two.
+
+The observed reduction was 32 min 20 s for the two successful gates.
+Local cache warmth, worker changes, compiler reuse, batched hashing and
+CocoaPods concurrency varied together. A single pair cannot establish
+the savings from any one change or predict a fresh worker's performance.
