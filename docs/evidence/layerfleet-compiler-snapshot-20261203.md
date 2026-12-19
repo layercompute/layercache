@@ -704,3 +704,64 @@ of test IDs encoded with Python's default `json.dumps` and UTF-8.
 | App JavaScript source | `ca18ceb29c9a8951d2959c557d3828ff05674df307e4dde0c618b8390aa53529` |
 | App JavaScript bundle | `4bdafc5564c561b5cf1e546b53adbdb5e3ff4593b0727207480ab5f524a03fa3` |
 | XCTest inventory | `9c19f849d1764c0f75b57bedd021c9b49bde0ab677d7021d4a178fda870d355d` |
+
+## Relay candidate Release compilation and CocoaPods, December 20
+
+The candidate used the merged Relay revision
+`3a0fb3ba536b837ca529d114a1b69ff5c892b2ce`, the same pinned CLI,
+the same Release and PhoneCalls test commands, and the same owned Mac
+model. The updated daemon registered the Mac as
+`mac_dcf9537cde12` with worker hash
+`e98fec9db9bc5f55845aea57c512215366ed07184465a75a9b30887509ee5a22`.
+It had 12 CPUs, Xcode 27.3 build `27C47`, 24 GB free disk and no
+other build. The prior control used registration `mac_774157796e59`
+and worker hash `fed8fd98414e54122a990065f079cda8b8442d624167767aa56834290bfa0b4e`.
+The physical-device worker update changed the registration and enabled
+the LayerCache Xcode plugin. This comparison therefore combines the
+Relay change with the worker rollout.
+
+| Elapsed time in seconds | Control | Candidate | Difference |
+| --- | ---: | ---: | ---: |
+| Lease through release | 2,891 | 951 | -1,940 (-67%) |
+| Lease acquisition | 4 | 125 | +121 |
+| Build operation | 2,741 | 739 | -2,002 (-73%) |
+| Full XCTest helper | 140 | 83 | -57 |
+| Build queue wait | 5 ms | 1 ms | -4 ms |
+
+| Worker stage in seconds | Control | Candidate | Difference |
+| --- | ---: | ---: | ---: |
+| Source fetch | 35.708 | 10.490 | -25.218 |
+| Setup | 611.874 | 191.408 | -420.466 |
+| pnpm install | 64 | 6 | -58 |
+| Prebuild fingerprint | 12 | 0 | -12 |
+| Expo prebuild | 66 | 5 | -61 |
+| CocoaPods install | 468 | 180 | -288 (-62%) |
+| Release app compilation | 1,926.436 | 312.348 | -1,614.088 (-84%) |
+| Test-product preparation | 127.414 | 190.785 | +63.371 |
+
+Both runs resolved the same 154 pod versions and lock graph, and both
+produced the same app JavaScript source and bundle digests. Both retained
+the same 115-test inventory, passed every XCTest, retained the original
+xcresult and released the lease with an empty post-release lease view.
+The candidate archive passed ZIP and SHA-256 verification.
+
+The candidate's setup used the four-download CocoaPods option from #4281.
+Its setup recorded six seconds of pnpm and five seconds of Expo prebuild.
+The Release log recorded 1,117 cache-hit markers, 27 cache misses and
+936 replayed LayerCache compiler hits. The test-product log recorded six
+hits and 587 misses. The control had no LayerCache plugin flags and no
+replayed compiler hits because it ran before the worker update.
+
+The candidate's 125-second lease acquisition was a simulator boot after
+the daemon update. The first attempted placement on the old registration
+was refused before compilation and released cleanly. The 951-second
+candidate total starts with the successful placement, so the failed
+attempt is excluded from the paired timing. The candidate had one
+temporary worker disconnect and resumed. The control had two.
+
+This is the first successful end-to-end candidate comparison. It
+establishes a large gain for the combined worker rollout and Relay
+change. A clean same-worker control or an A/B run with the compiler
+plugin explicitly disabled is still required to attribute savings
+between CocoaPods parallelism, batched setup hashing, Xcode compiler
+reuse and the worker update.

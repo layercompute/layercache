@@ -790,6 +790,14 @@ records the proposal; implementation and actual-device savings remain open.
   passed 115 tests in 2,891 s including 468 s in CocoaPods and 1,926 s
   in the Release app build. Measure the first and warm candidate gates
   separately and retain worker disconnects in the comparison.
+  The first candidate on the updated 12-core owned worker passed the same
+  115 tests in 951 s from lease placement through cleanup. Its build
+  operation was 739 s with 191 s setup, 180 s CocoaPods and 312 s Release
+  compilation. The paired gate was 67% faster overall. The worker update
+  enabled the LayerCache Xcode plugin and reported 936 replayed compiler
+  hits, so this is a combined worker and Relay candidate result. Keep a
+  clean-worker comparison open before attributing the full gain to #4281.
+  [Candidate evidence](docs/evidence/layerfleet-compiler-snapshot-20261203.md#relay-candidate-release-compilation-and-cocoapods-december-20).
   December 12 Relay follow-up (LayerCache CLI and gateway owner). Bind local
   cache runs to the checked-out tree, recent ancestry and known origin tip.
   Require dirty runs to be read-only and preserve native compatibility keys.
