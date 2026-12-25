@@ -75,6 +75,14 @@ records the proposal; implementation and actual-device savings remain open.
   [Operator tests](internal/cli/cloud_attestations_test.go) cover project
   isolation, credential rotation and host restrictions. Follow the
   [observation rollout](docs/ci-optimization/check-attestations.md#enable-one-operator-project).
+  [LayerCache #148](https://github.com/layercompute/layercache/pull/148)
+  shipped [2fc7596](https://github.com/layercompute/layercache/commit/2fc75960ddb02acf28f9287a5d5a11d03136f45a)
+  to the existing portal on December 25. All 19 checks passed. The first
+  live full PR observation returned 403. LayerCache required the legacy
+  subject for both PR and main while GitHub uses immutable subjects for
+  transferred repositories. The [signed fixture](internal/attest/identity_test.go)
+  reproduced 403 and now returns 204 with the signed owner and repository
+  IDs. Confirm 204 on the next live full PR after deploying the fix.
   Require a matching live full PR and main run, a negative control and
   measured fresh outcomes per check before enabling reuse or claiming savings.
 

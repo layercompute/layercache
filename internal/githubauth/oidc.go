@@ -33,6 +33,7 @@ type ActionsIdentity struct {
 	WorkflowRef       string
 	JobWorkflowRef    string
 	RepositoryOwner   string
+	RepositoryOwnerID string
 	RunID             string
 	RunAttempt        string
 	CheckRunID        string
@@ -121,6 +122,7 @@ func (verifier *OIDCVerifier) verify(ctx context.Context, rawToken string, audie
 		Ref:     stringClaim(claims, "ref"), Commit: stringClaim(claims, "sha"),
 		WorkflowRef: stringClaim(claims, "workflow_ref"), JobWorkflowRef: stringClaim(claims, "job_workflow_ref"),
 		RepositoryOwner:   stringClaim(claims, "repository_owner"),
+		RepositoryOwnerID: unsignedIntegerClaim(claims, "repository_owner_id"),
 		RunID:             unsignedIntegerClaim(claims, "run_id"),
 		RunAttempt:        unsignedIntegerClaim(claims, "run_attempt"),
 		CheckRunID:        unsignedIntegerClaim(claims, "check_run_id"),

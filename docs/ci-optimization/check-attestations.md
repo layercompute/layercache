@@ -207,6 +207,20 @@ The [Actions job](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-jo
 must report the exact `check_run_url` for that ID on the aggregate job.
 This ID is independent of the Fallow job ID in the planner request.
 
+GitHub uses [immutable subjects](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+for transferred repositories. The observer and main planner accept GitHub's
+exact default `repo:OWNER/REPO` or `repo:OWNER@OWNER-ID/REPO@REPO-ID`
+prefix with the required `:pull_request` or `:ref:refs/heads/main` suffix.
+Both require the configured repository name and numeric ID in the signed
+claims. The immutable prefix also has to match the signed owner name and
+numeric owner ID. Keep the existing GitHub subject settings.
+
+For a 403, operators can inspect `check_attestation_observation rejected=`
+in the portal log. Each fixed category appears at most once per minute per
+process. No token, claim value or upstream error is logged. The observer
+uses only GitHub OIDC. The dedicated GitHub API credential is used later
+for resolve and lookup.
+
 Each registry retains up to 1,024 bindings in memory for two hours from
 token issuance. Duplicate observations do not renew them. No token goes
 into storage. Resolve and lookup require the same registry instance,

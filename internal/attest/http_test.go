@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -199,10 +200,13 @@ func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
 	server := h.(*handler)
 	r := &server.registry
 	mint := issuer(t, r)
-	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
+	pr := prClaims(e, "42")
+	maps.Copy(pr, immutableClaims(e, "pull_request"))
+	if err := r.observe(ctx, mint("observe", pr)); err != nil {
 		t.Fatal(err)
 	}
-	token := mint("resolve", nil)
+	main := immutableClaims(e, "ref:refs/heads/main")
+	token := mint("resolve", main)
 	done := make(chan error, 2)
 	for _, check := range []Expected{e, second} {
 		go func() {
@@ -216,6 +220,22 @@ func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
 	for range 2 {
 		if err := <-done; err != nil {
 			t.Error(err)
+		}
+	}
+	if _, err := r.Lookup(ctx, mint("read", main), e, time.Hour); err != nil {
+		t.Fatal("immutable planner could not read verified receipt", err)
+	}
+	for _, invalid := range []map[string]any{
+		{"repository_owner_id": "54321"},
+		{"repository_owner": "other"},
+		{"sub": "repo:relayphone@12345/relay@999:ref:refs/heads/main"},
+		immutableClaims(e, "ref:refs/heads/release"),
+		immutableClaims(e, "pull_request"),
+	} {
+		bad := maps.Clone(main)
+		maps.Copy(bad, invalid)
+		if _, err := r.Resolve(ctx, mint("resolve", bad), e, time.Hour); err != errPlanner {
+			t.Fatal("incorrect immutable planner binding on receipt hit")
 		}
 	}
 	page.Jobs[2].Steps[0].Conclusion = "skipped"
