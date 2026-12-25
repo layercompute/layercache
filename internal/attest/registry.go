@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/layercache/layercache/internal/artifact"
@@ -33,6 +34,21 @@ type Policy struct {
 }
 
 var errPlanner = errors.New("untrusted attestation planner")
+
+// GitHub uses immutable subjects after a repository transfer. Reconstruct the
+// entire subject from the configured repository and verified claims. Never
+// strip IDs or accept a custom subject that merely ends in the right context.
+func (p Policy) matchesSubject(id githubauth.ActionsIdentity, suffix string) bool {
+	if id.Repository != p.Repository || id.RepositoryID != p.RepositoryID {
+		return false
+	}
+	if id.Subject == "repo:"+p.Repository+":"+suffix {
+		return true
+	}
+	owner, repo, ok := strings.Cut(p.Repository, "/")
+	return ok && id.RepositoryOwner == owner && id.RepositoryOwnerID != "" &&
+		id.Subject == "repo:"+owner+"@"+id.RepositoryOwnerID+"/"+repo+"@"+p.RepositoryID+":"+suffix
+}
 
 type Registry struct {
 	Policy    Policy
@@ -88,8 +104,7 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	}
 	id, err := r.OIDC.Verify(ctx, token, githubauth.ProjectAudience(e.Project)+"/attestations/v1/"+op, time.Now())
 	const main = "refs/heads/main"
-	if err != nil || id.Repository != e.Repository || id.RepositoryID != e.RepositoryID ||
-		id.Subject != "repo:"+e.Repository+":ref:"+main || id.EventName != "push" ||
+	if err != nil || !r.Policy.matchesSubject(id, "ref:"+main) || id.EventName != "push" ||
 		id.Ref != main || !gitSHA.MatchString(id.Commit) || id.WorkflowRef != e.Repository+"/"+r.Policy.Workflow+"@"+main ||
 		(id.JobWorkflowRef != "" && id.JobWorkflowRef != id.WorkflowRef) || id.RunAttempt != "1" ||
 		(id.RunnerEnvironment != "github-hosted" && id.RunnerEnvironment != "self-hosted") || id.RunnerEnvironment != r.Policy.RunnerEnvironment {
