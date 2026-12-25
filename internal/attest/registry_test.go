@@ -283,6 +283,13 @@ func TestRegistry(t *testing.T) {
 	}
 
 	original := api[historyPath]
+	for _, suffix := range []string{"@main", "@refs/heads/main", "@refs/pull/42/merge"} {
+		api[historyPath] = strings.Replace(original, workflowFile, workflowFile+suffix, 1)
+		if _, err := r.Lookup(ctx, read, e, MaxAge); err != nil {
+			t.Fatalf("qualified workflow path %s: %v", suffix, err)
+		}
+	}
+	api[historyPath] = original
 	for _, peer := range []struct {
 		name, status  string
 		start, update time.Duration
@@ -340,6 +347,11 @@ func TestRegistry(t *testing.T) {
 		{"missing audit", jobsPath, "Run fallow-rs/fallow@v3", "irrelevant"},
 		{"skipped work", jobsPath, `coverage gaps","status":"completed","conclusion":"success`, `coverage gaps","status":"completed","conclusion":"skipped`},
 		{"different head branch", historyPath, "feature", "other"},
+		{"wrong workflow", historyPath, workflowFile, ".github/workflows/other.yml@main"},
+		{"wrong PR ref", historyPath, workflowFile, workflowFile + "@refs/pull/43/merge"},
+		{"wrong branch", historyPath, workflowFile, workflowFile + "@release"},
+		{"empty suffix", historyPath, workflowFile, workflowFile + "@"},
+		{"ambiguous suffix", historyPath, workflowFile, workflowFile + "@main@main"},
 		{"missing head branch", historyPath, "head_branch", "unknown"},
 		{"missing head ref", pullsPath, "feature", ""},
 		{"missing start", historyPath, "run_started_at", "unknown"},

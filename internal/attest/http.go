@@ -87,6 +87,14 @@ type handler struct {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// HTTP/1 can drain an unread body before flushing even a rejection.
+	// Close on early returns and bound the final body close as well.
+	controller := http.NewResponseController(w)
+	bounded := controller.SetReadDeadline(time.Now().Add(3*time.Second)) == nil
+	closeUnread := req.ProtoMajor == 1 && req.ContentLength != 0 && w.Header().Get("Connection") == ""
+	if closeUnread {
+		w.Header().Set("Connection", "close")
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	path := req.URL.EscapedPath()
@@ -116,12 +124,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	// Bound slow request bodies on these routes only. Other portal routes
-	// can stream much larger artifacts.
-	controller := http.NewResponseController(w)
-	if controller.SetReadDeadline(time.Now().Add(3*time.Second)) == nil {
-		defer controller.SetReadDeadline(time.Time{})
-	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, MaxBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -131,6 +133,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 		}
 		return
+	}
+	if bounded {
+		_ = controller.SetReadDeadline(time.Time{})
+	}
+	if closeUnread {
+		w.Header().Del("Connection")
 	}
 	if path == ObservePath {
 		if decode(data, &struct{}{}) != nil {

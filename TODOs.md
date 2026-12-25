@@ -69,6 +69,9 @@ records the proposal; implementation and actual-device savings remain open.
   and deployment. Relay CI owns planner adoption. The
   [multi-check test](internal/attest/http_test.go) uses one PR observation
   for two jobs and rejects an independently invalidated job on lookup.
+  The [five-check fixture](internal/attest/batch_test.go) uses ten GitHub
+  reads per simultaneous batch. Separate planners fetch separate evidence.
+  A skipped step, wrong job ID or wrong toolchain rejects only that check.
   [Operator tests](internal/cli/cloud_attestations_test.go) cover project
   isolation, credential rotation and host restrictions. Follow the
   [observation rollout](docs/ci-optimization/check-attestations.md#enable-one-operator-project).

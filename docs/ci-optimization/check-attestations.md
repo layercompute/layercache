@@ -137,8 +137,12 @@ The existing [portal](../../internal/portal/portal.go) serves exactly the
 three paths below with its existing host check. Receipt data lives under
 `check-attestations` in the cloud data directory with a 64 MiB payload
 limit. Up to eight requests share six concurrent GitHub reads. Excess
-requests return 503. Concurrent requests can share immutable Git object
-reads. Each still verifies its own attempt, authorized job and latest run.
+requests return 503. Concurrent checks from one planner job for the same
+main commit, PR attempt, base, merge, tree, workflow and policy share
+in-flight GitHub reads. Each request verifies its own OIDC identity, job ID,
+runner labels, required steps and receipt. The five-check fixture needs ten
+GitHub reads. Once the reads finish, a new request fetches fresh evidence,
+including the latest workflow history, even on a receipt hit.
 
 Start with all checks running. Confirm the full PR job records its signed
 identity and a matching main push verifies each receipt alongside a fresh

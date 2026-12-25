@@ -1,11 +1,15 @@
 package attest
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,6 +17,36 @@ import (
 
 	"github.com/layercache/layercache/internal/artifact"
 )
+
+func TestEarlyRejectionsDoNotWaitForHTTP1Body(t *testing.T) {
+	// No available slots. Send headers and withhold the entire body.
+	s := httptest.NewServer(&handler{})
+	defer s.Close()
+	for _, tc := range []struct {
+		auth string
+		want int
+	}{{"", 401}, {"Authorization: Bearer token\r\n", 503}} {
+		conn, err := net.DialTimeout("tcp", s.Listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n%sContent-Length: 42\r\n\r\n", ResolvePath, tc.auth); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.want || !res.Close {
+			t.Fatalf("got %d, close=%v, want %d and close", res.StatusCode, res.Close, tc.want)
+		}
+	}
+}
 
 func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.PublicKey, private ed25519.PrivateKey, tools toolchain, workflowBytes string) ([]byte, []byte, []byte) {
 	t.Helper()
@@ -72,8 +106,8 @@ func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.P
 	api[route] = marked
 	request("POST", LookupPath, read, jsonType, input, 404)
 	w := request("POST", ResolvePath, resolve, jsonType, input, 200)
-	if w.Header().Get("Content-Type") != jsonType {
-		t.Fatal("wrong response media type")
+	if w.Header().Get("Content-Type") != jsonType || w.Header().Get("Connection") != "" {
+		t.Fatal("expected reusable JSON response")
 	}
 	lookup := request("POST", LookupPath, read, jsonType, input, 200)
 	if !bytes.Equal(lookup.Body.Bytes(), w.Body.Bytes()) {

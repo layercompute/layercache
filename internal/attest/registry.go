@@ -44,7 +44,7 @@ type Registry struct {
 	OIDC     *githubauth.OIDCVerifier
 	observed observations
 	reads    chan struct{}
-	objects  singleflight.Group
+	runs     singleflight.Group
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {
@@ -98,7 +98,7 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	if !r.observed.hasAttempt(e, time.Now()) {
 		return nil, artifact.ErrNotFound
 	}
-	completed, err := r.confirmCheck(ctx, e, id.Commit)
+	completed, err := r.confirmCheck(ctx, e, id)
 	if err != nil {
 		return nil, err
 	}

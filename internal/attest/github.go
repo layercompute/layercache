@@ -18,24 +18,9 @@ import (
 // The caller cannot supply an API endpoint, credentials, or assertion body.
 func (r *Registry) github(ctx context.Context, path string, out any) error {
 	_, raw := out.(string)
-	var body []byte
-	var err error
-	// Share only concurrent reads of immutable Git objects within this
-	// registry. Every planner still checks its own identity, job and history.
-	if strings.HasPrefix(path, "/git/") || strings.HasPrefix(path, "/contents/") {
-		result, err, _ := r.objects.Do(path, func() (any, error) { return r.readGitHub(ctx, path, raw) })
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		body = result.([]byte)
-	} else {
-		body, err = r.readGitHub(ctx, path, raw)
-		if err != nil {
-			return err
-		}
+	body, err := r.readGitHub(ctx, path, raw)
+	if err != nil {
+		return err
 	}
 	if want, raw := out.(string); raw {
 		if hash(body) != want {
@@ -145,11 +130,54 @@ type jobs struct {
 	Jobs  []job
 }
 
+// runEvidence is shared only while GitHub reads for this planner and exact
+// PR attempt are in progress. It contains no per-check verdict or receipt.
+type runEvidence struct {
+	page      jobs
+	head, ref string
+	tools     toolchain
+}
+
+func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githubauth.ActionsIdentity) (time.Time, error) {
+	// All fields were validated before admission. Only the job name, job ID
+	// and label-dependent toolchain digest differ between sibling checks.
+	key := strings.Join([]string{
+		e.Project, e.Repository, e.RepositoryID, e.Scope, e.PolicySHA256, r.Policy.Workflow,
+		planner.RunID, planner.CheckRunID, planner.Commit, e.BaseSHA, e.TreeSHA, e.MergeSHA,
+		e.WorkflowSHA256, e.RunID, e.RunAttempt,
+	}, "\x00")
+	result, err, _ := r.runs.Do(key, func() (any, error) { return r.confirmRun(ctx, e, planner.Commit) })
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	run := result.(runEvidence)
+	completed, err := run.page.validate(e, run.head, r.Policy, run.tools)
+	if err != nil {
+		return time.Time{}, err
+	}
+	// GitHub can report the same head for PRs targeting different branches.
+	// Match the unique full gate from the validated job inventory to its
+	// independently observed PR identity, even when returning a stored receipt.
+	for _, j := range run.page.Jobs {
+		if j.Name == "check" && r.observed.matches(binding{
+			project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: r.Policy.Workflow,
+			run: e.RunID, attempt: e.RunAttempt, ref: run.ref,
+			merge: e.MergeSHA, checkURL: j.CheckURL,
+		}, time.Now()) {
+			return completed, nil
+		}
+	}
+	return time.Time{}, errors.New("missing or expired full PR job observation")
+}
+
 // The GitHub push token names the new main commit. Relay checks the event's
 // exact before SHA and excludes forced pushes. A rebase may add multiple
 // commits, so the base must be an ancestor rather than the immediate parent.
-func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string) (time.Time, error) {
-	var zero time.Time
+func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (runEvidence, error) {
+	var zero runEvidence
 	var main, merge commit
 	var prs []pull
 	var page jobs
@@ -200,10 +228,6 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 		merge.Message != "Merge "+head+" into "+e.BaseSHA {
 		return zero, errors.New("invalid GitHub PR merge")
 	}
-	completed, err := page.validate(e, head, r.Policy, tc)
-	if err != nil {
-		return zero, err
-	}
 	// Read the latest run last. Include all states so a pending or failed
 	// rerun cannot be hidden behind a successful receipt.
 	var history struct {
@@ -233,9 +257,16 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 			chosen = candidate
 		}
 	}
+	ref := "refs/pull/" + prs[0].Number.String() + "/merge"
+	// Actions can qualify the run path with a ref. The signed observation
+	// still requires this exact PR merge ref, even for an @main path.
+	file, suffix, qualified := strings.Cut(chosen.Path, "@")
+	if file != r.Policy.Workflow || (qualified && suffix != "main" && suffix != "refs/heads/main" && suffix != ref) {
+		return zero, errors.New("unexpected workflow path or ref")
+	}
 	if chosen.Attempt.String() != e.RunAttempt || chosen.HeadBranch == "" || chosen.HeadBranch != prs[0].Head.Ref ||
 		chosen.Event != "pull_request" || chosen.Conclusion != "success" ||
-		chosen.Path != r.Policy.Workflow || chosen.Repository != repository || chosen.HeadRepo != repository {
+		chosen.Repository != repository || chosen.HeadRepo != repository {
 		return zero, errors.New("ineligible pull request run or attempt")
 	}
 	for _, other := range history.Runs {
@@ -243,19 +274,7 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 			return zero, errors.New("newer or concurrent workflow attempt")
 		}
 	}
-	// GitHub can report the same head for PRs targeting different branches.
-	// Match the unique full gate from the validated job inventory to its
-	// independently observed PR identity, even when returning a stored receipt.
-	for _, j := range page.Jobs {
-		if j.Name == "check" && r.observed.matches(binding{
-			project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: r.Policy.Workflow,
-			run: e.RunID, attempt: e.RunAttempt, ref: "refs/pull/" + prs[0].Number.String() + "/merge",
-			merge: e.MergeSHA, checkURL: j.CheckURL,
-		}, time.Now()) {
-			return completed, nil
-		}
-	}
-	return zero, errors.New("missing or expired full PR job observation")
+	return runEvidence{page: page, head: head, ref: ref, tools: tc}, nil
 }
 
 func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) (time.Time, error) {
