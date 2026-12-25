@@ -1,0 +1,130 @@
+package attest
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/layercache/layercache/internal/artifact"
+	"github.com/layercache/layercache/internal/githubauth"
+)
+
+const Integration = "ci-attestation"
+
+var workflowPath = regexp.MustCompile(`^\.github/workflows/[A-Za-z0-9_-]+\.ya?ml$`)
+
+// Policy is installed by the project operator, never supplied in a request.
+// Steps maps approved GitHub job names to required step names and exact multiplicities.
+type Policy struct {
+	Project           string                    `json:"project"`
+	Repository        string                    `json:"repository"`
+	RepositoryID      string                    `json:"repositoryId"`
+	Workflow          string                    `json:"workflow"`
+	PolicySHA256      string                    `json:"policySha256"`
+	RunnerEnvironment string                    `json:"runnerEnvironment"`
+	Steps             map[string]map[string]int `json:"steps"`
+}
+
+var errPlanner = errors.New("untrusted attestation planner")
+
+type Registry struct {
+	Policy    Policy
+	Store     *artifact.Store
+	Signer    ed25519.PrivateKey
+	PublicKey ed25519.PublicKey
+	// GitHub is a server-owned authenticated transport, never a request option.
+	GitHub http.RoundTripper
+	OIDC   *githubauth.OIDCVerifier
+}
+
+func (p Policy) coordinate(e Expected) (artifact.Key, error) {
+	key, err := e.Key()
+	if err != nil {
+		return artifact.Key{}, err
+	}
+	if p.Project != e.Project || p.Repository != e.Repository || p.RepositoryID != e.RepositoryID ||
+		!workflowPath.MatchString(p.Workflow) || len(p.Steps[e.Check]) == 0 || e.Check == "check" || e.Scope != "full-pull-request" ||
+		p.PolicySHA256 != e.PolicySHA256 {
+		return artifact.Key{}, errors.New("check outside project attestation policy")
+	}
+	return artifact.Key{Project: p.Project, Integration: Integration, Compatibility: "v1", Native: key}, nil
+}
+
+// Resolve allows a protected main planner to request evidence immediately
+// after auto-merge. The planner supplies only identifiers, never a verdict.
+// The signer rechecks the current PR attempt even on a storage hit.
+func (r *Registry) Resolve(ctx context.Context, token string, e Expected, maxAge time.Duration) ([]byte, error) {
+	return r.resolve(ctx, token, e, maxAge, true)
+}
+
+// Lookup performs the same checks without permission to issue on a miss.
+func (r *Registry) Lookup(ctx context.Context, token string, e Expected, maxAge time.Duration) ([]byte, error) {
+	return r.resolve(ctx, token, e, maxAge, false)
+}
+
+func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge time.Duration, issue bool) ([]byte, error) {
+	key, err := r.Policy.coordinate(e)
+	if err != nil {
+		return nil, err
+	}
+	if r.Store == nil || r.OIDC == nil || r.GitHub == nil || len(r.PublicKey) != ed25519.PublicKeySize || token == "" || maxAge <= 0 || maxAge > MaxAge {
+		return nil, errors.New("attestation registry unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	op := "read"
+	if issue {
+		op = "resolve"
+	}
+	id, err := r.OIDC.Verify(ctx, token, githubauth.ProjectAudience(e.Project)+"/attestations/v1/"+op, time.Now())
+	const main = "refs/heads/main"
+	if err != nil || id.Repository != e.Repository || id.RepositoryID != e.RepositoryID ||
+		id.Subject != "repo:"+e.Repository+":ref:"+main || id.EventName != "push" ||
+		id.Ref != main || !gitSHA.MatchString(id.Commit) || id.WorkflowRef != e.Repository+"/"+r.Policy.Workflow+"@"+main ||
+		(id.JobWorkflowRef != "" && id.JobWorkflowRef != id.WorkflowRef) || id.RunAttempt != "1" ||
+		(id.RunnerEnvironment != "github-hosted" && id.RunnerEnvironment != "self-hosted") || id.RunnerEnvironment != r.Policy.RunnerEnvironment {
+		return nil, errPlanner
+	}
+	completed, err := r.confirmCheck(ctx, e, id.Commit)
+	if err != nil {
+		return nil, err
+	}
+	data, err := r.load(ctx, key)
+	missing := errors.Is(err, artifact.ErrNotFound)
+	if missing && issue && len(r.Signer) == ed25519.PrivateKeySize {
+		data, err = encode(r.Signer, Predicate{e, "success", completed.UTC(), completed.UTC().Add(MaxAge)})
+	}
+	if err != nil {
+		return nil, err
+	}
+	p, err := Verify(data, r.PublicKey, e, time.Now(), maxAge)
+	if err != nil {
+		return nil, err
+	}
+	if !p.CompletedAt.Equal(completed) {
+		return nil, errors.New("job completion does not match GitHub")
+	}
+	if missing {
+		if _, _, err = r.Store.PutVerified(ctx, key, artifact.Metadata{}, bytes.NewReader(data), hash(data)); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (r *Registry) load(ctx context.Context, key artifact.Key) ([]byte, error) {
+	_, reader, err := r.Store.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(io.LimitReader(reader, MaxBytes+1))
+}

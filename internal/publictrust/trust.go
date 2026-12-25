@@ -189,7 +189,7 @@ func Sign(privateKey ed25519.PrivateKey, publication Publication) (Envelope, err
 	if err != nil {
 		return Envelope{}, fmt.Errorf("encode in-toto statement: %w", err)
 	}
-	signature := ed25519.Sign(privateKey, pae(payloadType, payload))
+	signature := ed25519.Sign(privateKey, PreAuthEncoding(payloadType, payload))
 	publicKey := privateKey.Public().(ed25519.PublicKey)
 	keyHash := sha256.Sum256(publicKey)
 	return Envelope{
@@ -213,7 +213,7 @@ func Verify(publicKey ed25519.PublicKey, envelope Envelope, expected Expected, n
 	valid := false
 	for _, candidate := range envelope.Signatures {
 		signature, err := base64.StdEncoding.DecodeString(candidate.Sig)
-		if err == nil && ed25519.Verify(publicKey, pae(envelope.PayloadType, payload), signature) {
+		if err == nil && ed25519.Verify(publicKey, PreAuthEncoding(envelope.PayloadType, payload), signature) {
 			valid = true
 			break
 		}
@@ -394,6 +394,7 @@ func ValidatePublication(publication Publication) error {
 	return validatePublication(publication)
 }
 
-func pae(payloadType string, payload []byte) []byte {
+// PreAuthEncoding frames a payload for DSSE signing and verification.
+func PreAuthEncoding(payloadType string, payload []byte) []byte {
 	return []byte("DSSEv1 " + strconv.Itoa(len(payloadType)) + " " + payloadType + " " + strconv.Itoa(len(payload)) + " " + string(payload))
 }

@@ -45,6 +45,20 @@ records the proposal; implementation and actual-device savings remain open.
   defines the producer, receipt, and fallback checks. Measure cross-commit hit
   rate and total runner minutes with real traffic before changing required gates.
 
+  December 25, LayerCache with Relay CI. Let main reuse each successful
+  full PR check after a squash when the base, tested merge tree, scope,
+  workflow, toolchain, policy and current run attempt match. Require fresh
+  signed evidence from a trusted publisher. Treat missing, stale or
+  unverifiable evidence as a request to run the check. The isolated
+  [resolver](internal/attest/registry.go), [HTTP handler](internal/attest/http.go)
+  and [CLI verifier](internal/cli/attest.go) passed the
+  [offline fixture](docs/ci-optimization/check-attestations.md#verify-a-fresh-synthetic-example)
+  with synthetic GitHub evidence, an ephemeral OIDC issuer and a local
+  store. Race tests cover stale attempts, skipped Fallow steps, changed
+  inputs and substituted receipts. No routes or gates are enabled.
+  Verify the full-only marker, identical audit baseline, live auth and
+  shadow timing with Relay CI before enabling reuse or claiming savings.
+
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the
   application CI owners. October 21 user outcome: prepare the cache, run the

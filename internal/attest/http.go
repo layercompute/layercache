@@ -1,0 +1,124 @@
+package attest
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/layercache/layercache/internal/artifact"
+	"github.com/layercache/layercache/internal/githubauth"
+)
+
+const (
+	ResolvePath = "/v1/attestations/resolve"
+	LookupPath  = "/v1/attestations/lookup"
+)
+
+type deployment struct {
+	Policy        Policy `json:"policy"`
+	PublicKey     string `json:"publicKey"`
+	MaxAgeSeconds int    `json:"maxAgeSeconds"`
+}
+
+// NewHandler validates a single project's deployment before use. The private
+// key and authenticated transport are separate server-held dependencies.
+// Construction never installs a route or makes a network request.
+func NewHandler(config []byte, store *artifact.Store, github http.RoundTripper, signer ed25519.PrivateKey) (http.Handler, error) {
+	var cfg deployment
+	if err := decode(config, &cfg); err != nil {
+		return nil, errors.New("invalid attestation deployment JSON")
+	}
+	p := cfg.Policy
+	id, err := strconv.ParseUint(p.RepositoryID, 10, 64)
+	if err != nil || id == 0 || strconv.FormatUint(id, 10) != p.RepositoryID || !repositoryName.MatchString(p.Repository) ||
+		len(p.Repository) > 512 || !validLabel(p.Project) || !workflowPath.MatchString(p.Workflow) ||
+		!digest.MatchString(p.PolicySHA256) || (p.RunnerEnvironment != "github-hosted" && p.RunnerEnvironment != "self-hosted") ||
+		len(p.Steps) == 0 || cfg.MaxAgeSeconds < 1 || cfg.MaxAgeSeconds > int(MaxAge/time.Second) {
+		return nil, errors.New("invalid project attestation policy")
+	}
+	for check, steps := range p.Steps {
+		if !validLabel(check) || check == "check" || len(steps) == 0 {
+			return nil, errors.New("missing attestation job or steps")
+		}
+		for name, count := range steps {
+			if !validLabel(name) || count <= 0 {
+				return nil, errors.New("invalid attestation step requirement")
+			}
+		}
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(cfg.PublicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(key) != cfg.PublicKey ||
+		len(signer) != ed25519.PrivateKeySize || !signer.Equal(ed25519.NewKeyFromSeed(signer.Seed())) ||
+		!signer.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(key)) || store == nil || github == nil {
+		return nil, errors.New("attestation registry requires storage, GitHub access and matching signing keys")
+	}
+	return &handler{registry: Registry{Policy: p, Store: store, Signer: ed25519.NewKeyFromSeed(signer.Seed()), PublicKey: key, GitHub: github, OIDC: &githubauth.OIDCVerifier{}},
+		maxAge: time.Duration(cfg.MaxAgeSeconds) * time.Second}, nil
+}
+
+type handler struct {
+	registry Registry
+	maxAge   time.Duration
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	path := req.URL.EscapedPath()
+	if (path != ResolvePath && path != LookupPath) || req.URL.RawQuery != "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if req.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	media, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" || len(req.Header.Values("Content-Type")) != 1 || req.Header.Get("Content-Encoding") != "" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" || len(token) > 32<<10 || strings.ContainsAny(token, " \r\n\t") || len(req.Header.Values("Authorization")) != 1 {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, MaxBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		return
+	}
+	expected, err := ParseExpected(data)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	var envelope []byte
+	if path == ResolvePath {
+		envelope, err = h.registry.Resolve(req.Context(), token, expected, h.maxAge)
+	} else {
+		envelope, err = h.registry.Lookup(req.Context(), token, expected, h.maxAge)
+	}
+	if errors.Is(err, errPlanner) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(envelope)
+}
