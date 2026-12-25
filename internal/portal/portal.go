@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/layercache/layercache/internal/access"
+	"github.com/layercache/layercache/internal/attest"
 	"github.com/layercache/layercache/internal/config"
 	"github.com/layercache/layercache/internal/dashboard"
 	"github.com/layercache/layercache/internal/execution"
@@ -252,6 +253,15 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mux.ServeHTTP(w, r)
 }
+
+// RegisterCheckAttestations mounts the operator's single-project handler
+// before serving. Requests retain the portal's host check and security headers.
+func (p *Portal) RegisterCheckAttestations(handler http.Handler) {
+	for _, path := range []string{attest.ObservePath, attest.ResolvePath, attest.LookupPath} {
+		p.mux.Handle(path, handler)
+	}
+}
+
 func (p *Portal) routes() {
 	files, _ := fs.Sub(assets, "assets")
 	static := http.FileServer(http.FS(files))

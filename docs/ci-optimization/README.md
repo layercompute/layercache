@@ -33,6 +33,7 @@ publisher overhead, coverage changes and the limits of each observation.
 | CPU, memory or swap saturates | Bound nested workers and compare runner sizes by whole-job cost | [Measurement](measurement.md) and [task concurrency](task-reuse.md#bound-concurrency-at-every-level) |
 | Native compiler hits are high but jobs remain long | Time dependency setup, linking, packaging and runtime checks | [Native builds](native-builds.md) |
 | JavaScript-only edits schedule another native build | Resolve a compatible framework fingerprint before allocating a builder | [Native builds](native-builds.md#reuse-a-compatible-development-build-before-scheduling-a-mac) |
+| Main repeats a full PR check on an identical merge tree | Verify per-job evidence and run fresh on a miss | [Signed CI checks and operator rollout](check-attestations.md) |
 | Release preparation repeats successful general validation | Verify trusted results for that exact source; retain fresh fallback | [Release preparation](artifacts-and-releases.md#reuse-trusted-general-validation) |
 | A later job cannot find an acknowledged upload | Use retained artifacts for required handoffs; verify the consumer | [Artifacts and releases](artifacts-and-releases.md) |
 | Upload CPU dominates a compressed binary handoff | Compare packing levels and preserve consumer verification | [Transfer cost](artifacts-and-releases.md#measure-packing-and-transfer-separately) |

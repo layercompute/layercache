@@ -1,0 +1,277 @@
+# Signed CI check evidence
+
+The first consumer is Relay's main planner. The planner can reuse a full
+pull request's Fallow result after a squash or rebase when GitHub confirms
+the tested merge tree and base. A miss, timeout, invalid signature, changed
+scope or newer run means **run the check**. Never reuse an aggregate gate,
+a skipped job, a release approval or a required artifact through this API.
+
+Routes are disabled by default. An operator can enable them on the existing
+cloud portal for one project. The planner controls observation and reuse
+separately. The registry uses a dedicated namespace in a bounded instance
+of the [artifact store](../../internal/artifact/store.go).
+
+## Verify a fresh synthetic example
+
+From a LayerCache checkout, run the Go test with an empty private output
+directory. It exercises the unregistered HTTP handler with an ephemeral
+OIDC issuer, synthetic GitHub responses, a real local store and a fresh
+signing key. Only the public key and synthetic vectors leave the test. The command-line verifier uses the current clock.
+An independent verifier can use the UTC timestamp in `now.txt`.
+
+```sh
+d=$(mktemp -d)
+LAYERCACHE_ATTEST_FIXTURE_DIR="$d" go test -count=1 -p 1 ./internal/attest -run '^TestAttestationFixture$'
+go build -p 1 -o "$d/layercache" ./cmd/layercache
+"$d/layercache" attest key --expect "$d/expected.json"
+"$d/layercache" attest verify --expect "$d/expected.json" \
+  --envelope "$d/receipt.json" --public-key "$(cat "$d/public-key.txt")" --max-age 24h
+```
+
+The key line matches `key.txt`. Verification returns exit 0 and JSON
+containing `verified: true`, `key` and the verified `predicate`. Substitute
+`expired.json`, `changed.json`, `two-signatures.json` or `wrong-key.txt`
+for the corresponding input to require a nonzero exit with empty stdout.
+Only a protected configuration may supply the trusted public key in real
+use. There is no signing command. The offline verifier cannot observe a
+subsequent rerun or prove where the planner got its inputs.
+
+For offline planner interoperability, the same Go test accepts
+`LAYERCACHE_ATTEST_FIXTURE_INPUT` pointing to a separate directory with
+Relay's `expected.json`, raw `check.yml` and `toolchain.json` in the format
+below. An optional `completedAt.txt` supplies a recent UTC RFC 3339 job
+time. The handler enforces real freshness. The test checks that omitting
+the marker prevents issuance, then simulates a successful full PR check.
+Only the test reads these files. Never use these synthetic responses to
+qualify a real job.
+
+## Identity and signature
+
+[Expected](../../internal/attest/statement.go) uses the following JSON
+string fields in key order. Objects can arrive in any member order.
+Reject duplicates, additional fields and inputs over 32 KiB.
+
+| Fields | Source |
+| --- | --- |
+| `project`, `repository`, `repositoryId` | Stable project, GitHub owner/repo and decimal repository ID |
+| `baseSha`, `treeSha` | Main push's exact before commit and after tree |
+| `check`, `scope` | Exact job name and `full-pull-request` |
+| `workflowSha256`, `toolchainSha256`, `policySha256` | Raw workflow bytes, verified toolchain inputs, approved reuse policy |
+| `runId`, `runAttempt`, `mergeSha`, `checkRunId` | Full PR run, attempt, GitHub test merge commit and exact job ID |
+
+Git object IDs use 40 lowercase hex digits. SHA-256 values use 64 lowercase
+hex digits. IDs and attempts use positive canonical decimal strings. The
+evidence key is the SHA-256 hex of the predicate type followed by the field
+values above, joined with a single NUL between UTF-8 strings. The key
+includes the attempt. It never certifies a pass by itself.
+
+The [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+has type `https://in-toto.io/Statement/v1`, one subject named after the
+repository with `digest.sha256` equal to that evidence key, and predicate
+type `https://layercache.com/attestations/ci-check/v1`. Its predicate contains
+the flat expected fields plus `result` equal to `success`, the GitHub job's
+`completedAt` and an exclusive `expiresAt` in UTC RFC 3339. Neither the signed
+lifetime nor the verifier age limit may exceed 24 hours. Reissuance cannot
+extend the lifetime.
+
+The [DSSE envelope](https://github.com/secure-systems-lab/dsse/blob/master/envelope.md)
+uses `application/vnd.in-toto+json`, standard padded Base64 and exactly one
+Ed25519 signature over the DSSE pre-authentication encoding of those
+payload bytes. The key ID is `sha256:` followed by the lowercase hex SHA-256
+of the pinned 32-byte public key. The CLI takes that public key in standard
+padded Base64.
+
+### Toolchain identity
+
+The [resolver](../../internal/attest/toolchain.go) reads two nonrecursive
+GitHub trees at the verified merge tree and its `.github` directory. It
+requires a complete response for each requested object, an actions tree,
+and three ordinary files. It sorts the Fallow job's runner labels and
+requires an exact match to the operator's approved set. The aggregate
+job's runner can differ. The toolchain digest covers the UTF-8 bytes of
+this compact JSON in the displayed order without a trailing newline.
+
+```json
+{"files":[[".github/actions","<tree ID>"],[".node-version","<blob ID>"],["package.json","<blob ID>"],["pnpm-lock.yaml","<blob ID>"]],"labels":["warp-ubuntu-2404-x64-2x"]}
+```
+
+For Relay PR #4801 the [test vector](../../internal/attest/registry_test.go)
+gives `04ac01c422475e23e47eb61892d8432598c1540a4e6d03e01f1d6410ac86a43c`.
+This confirms the digest calculation. The original run lacked the required
+marker and remains ineligible.
+
+## Enable one operator project
+
+Add this optional block to the protected `serve-cloud` configuration. Use
+absolute paths to distinct files owned by the service user with mode 0600
+in a private, read-only mount. No project configuration or CLI credential
+can activate these routes.
+
+```json
+{
+  "checkAttestations": {
+    "deploymentFile": "/etc/layercache/checks/deployment.json",
+    "signerSeedFile": "/etc/layercache/checks/signer.seed",
+    "githubReadTokenFile": "/etc/layercache/checks/github-read"
+  }
+}
+```
+
+[Startup](../../internal/cli/cloud_attestations.go) requires a dedicated
+32-byte raw Ed25519 seed and the approved deployment JSON described below.
+The public key must match the seed. The project, repository, numeric ID and
+main default ref must match the same managed operator project. Invalid
+signing configuration prevents startup. Keep the seed separate from session
+keys and ordinary cache credentials. Pin only the public key in the planner.
+
+Provide a dedicated fine-grained GitHub credential restricted to this
+repository with read access to Actions, Contents and Pull requests. The
+reader loads its protected file on demand, sends only GET requests to the
+configured repository at `api.github.com` and follows no redirects. A missing
+file leaves PR observation available. Issuance and lookup require successful
+independent GitHub reads, including for previously stored results. Replace
+the file atomically for rotation. Never forward a job token or a personal
+CLI session.
+
+The existing [portal](../../internal/portal/portal.go) serves exactly the
+three paths below with its existing host check. Receipt data lives under
+`check-attestations` in the cloud data directory with a 64 MiB payload
+limit. Up to eight requests share six concurrent GitHub reads. Excess
+requests return 503. Concurrent checks from one planner job for the same
+main commit, PR attempt, base, merge, tree, workflow and policy share
+in-flight GitHub reads. Each request verifies its own OIDC identity, job ID,
+runner labels, required steps and receipt. The five-check fixture needs ten
+GitHub reads. Once the reads finish, a new request fetches fresh evidence,
+including the latest workflow history, even on a receipt hit.
+
+Start with all checks running. Confirm the full PR job records its signed
+identity and a matching main push verifies each receipt alongside a fresh
+successful check. Include a mismatch control before allowing skips. Disable
+reuse in the planner before changing keys or policy. Remove the optional
+block and restart the portal to remove all routes. A downgrade also needs
+the previous configuration without this block. Preserve existing project
+data and keys.
+
+## HTTP contract
+
+[NewHandler](../../internal/attest/http.go) takes a project configuration,
+store, authenticated GitHub transport and private signing key. Construct it
+only with trusted server dependencies. It registers no routes. The
+[handler test](../../internal/attest/http_test.go) exports `config.json`
+as a synthetic deployment example and `response.json` with `status`, `headers`
+and a string `body` identical to `receipt.json`. These wrappers are for
+testing. The HTTP request and response carry the JSON objects directly.
+
+| Method and path | OIDC audience suffix | Operation |
+| --- | --- | --- |
+| `POST /v1/attestations/observe` | `/attestations/v1/observe` | Record the signed PR job identity only |
+| `POST /v1/attestations/resolve` | `/attestations/v1/resolve` | Read or issue after checking GitHub |
+| `POST /v1/attestations/lookup` | `/attestations/v1/read` | Read existing evidence only |
+
+Use a fixed HTTPS origin without redirects, one `Authorization: Bearer <OIDC>`
+header, `Content-Type: application/json` and the flat expected object for resolve and lookup.
+No request fields specify a result, signing key or URL. Only a 200 response
+with a verified DSSE envelope can support reuse. Responses set
+`Cache-Control: no-store`. Invalid inputs return 400, 405, 413 or 415.
+Missing or rejected credentials return 401 or 403. Ineligible, missing
+or unavailable evidence returns 404. Treat every failure as a fresh run.
+Bound header and body reads at the hosting server as well as the client.
+
+Configuration contains `publicKey`, `maxAgeSeconds` (1 to 86,400) and
+`policy`. The latter contains `project`, `repository`, `repositoryId`,
+`workflow`, `policySha256`, `runnerEnvironment`, `labels` and `steps`.
+For every check, `labels` supplies the exact sorted nonempty list of
+permitted runner labels, without duplicates. The `steps` field maps
+each eligible job name to required step names and exact positive counts.
+The constructor checks the key pair, policy shape and required dependencies.
+The operator must independently approve the policy digest and step mapping.
+The example uses test digests and a disposable key. Never deploy either.
+
+## Bind the full PR job to the merge
+
+The aggregate `check` job on a full pull request sends exactly `{}` to
+`observe` with its own GitHub OIDC token. Its audience is
+`githubauth.ProjectAudience(project) + "/attestations/v1/observe"`. A 204
+with no body records only the identity. No verdict is accepted. Missing
+or rejected authorization returns 401 or 403, invalid JSON or fields return
+400 and a full observation store returns 503. Observation failure leaves
+the PR checks running normally and makes reuse unavailable.
+
+The [observation](../../internal/attest/observation.go) requires the approved
+repository name and ID, PR subject and event, `base_ref=main`,
+`ref=refs/pull/N/merge`, approved workflow at that ref, matching `sha` and
+`workflow_sha`, approved runner environment, run ID, attempt and
+`check_run_id`. These appear in GitHub's
+[discovery document](https://token.actions.githubusercontent.com/.well-known/openid-configuration).
+The [Actions job](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run)
+must report the exact `check_run_url` for that ID on the aggregate job.
+This ID is independent of the Fallow job ID in the planner request.
+
+Each registry retains up to 1,024 bindings in memory for two hours from
+token issuance. Duplicate observations do not renew them. No token goes
+into storage. Resolve and lookup require the same registry instance,
+including for stored hits. A restart, eviction, missing claim, missing URL
+or different PR number, merge, job or attempt requires fresh execution.
+The CLI alone cannot establish that the observation is still present.
+The synthetic issuer covers the protocol. Real runner claims and API
+responses remain unqualified.
+
+## On-demand resolution
+
+The [in-process registry](../../internal/attest/registry.go) accepts
+`Resolve(ctx, oidc, expected, maxAge)` or read-only
+`Lookup(ctx, oidc, expected, maxAge)`. Both return verified envelope bytes
+or an error. Resolve can issue and store a missing statement after successful
+checks. This avoids starting another publisher job after auto-merge.
+The three-second context deadline covers OIDC, GitHub and storage. Up to
+three GitHub reads overlap per resolution. There are no retries. A production caller must
+also bound its own wait and fall back to fresh execution.
+
+Configure the project on the server with its approved workflow path, runner
+environment, policy digest, allowed checks and required step counts. Use a
+dedicated server-held signing key and matching pinned public key, the GitHub
+Actions OIDC verifier and an authenticated GitHub transport with read access
+to Actions, contents and pull requests. The planner OIDC audience is
+`githubauth.ProjectAudience(project) + "/attestations/v1/"` followed by
+`resolve` or `read`. Caller-provided GitHub origins, tokens for ordinary
+caches, PR OIDC tokens and developer claims cannot issue evidence.
+
+1. The planner must verify the protected main push, exact event before SHA,
+   first attempt, unchanged check semantics and non-forced update. It must
+   derive toolchain and policy inputs independently. The server recomputes
+   the toolchain digest before issuing or accepting stored evidence. This
+   cannot prove equivalence of mutable external tools or services.
+2. The server verifies main push OIDC, including repository ID, workflow
+   and runner environment. It checks the main tree and base ancestry, one
+   associated merged same-repository PR targeting main, and the observed PR number and verified
+   GitHub test merge with exact base and PR head parents and tree. The
+   workflow bytes at the base and test merge must have the same digest.
+3. [GitHub evidence checks](../../internal/attest/github.go) require a
+   successful `check` job with a successful full-only step named
+   `Full PR <mergeSha>` derived from GitHub's SHA in the protected workflow.
+   Relay's initial policy requires a successful `fallow` job, three
+   successful `Run fallow-rs/fallow@v3` steps and one successful
+   `Enforce test-import coverage gaps`. A PR artifact may suggest IDs only.
+4. The newest workflow run for the PR head must be the same successful PR
+   run and attempt, with the merged PR's head branch, even on a hit. A
+   rerun retains its original run number. Every other listed run must be
+   complete with an earlier `run_started_at` and an `updated_at` no later
+   than the selected run's. Incomplete inventories, more than 100
+   jobs or runs, and GitHub responses over 2 MiB fail closed. A new attempt
+   after this read can invalidate a result. Resolve at planning time.
+5. The registry checks the signature, identity, completion and freshness
+   before returning any result. Immutable storage conflicts fail closed.
+
+Before enabling reuse, qualify real OIDC claims, GitHub API response shapes,
+protected workflow ownership, the full-only marker and identical Fallow
+audit baselines. Measure lookup latency, timeouts, misses, runner minutes
+and fresh-vs-reused outcomes in shadow mode. No live savings are established.
+
+## Later reuse
+
+Keep a separate input-only index for cross-commit candidate discovery once
+each job has a complete declared input model. An ancestor or index entry
+can locate evidence but cannot override missing or changed inputs. For
+coalescing, limit a shared lookup to one project and identical inputs with
+a short deadline. Each waiter still checks current authority, freshness
+and the exact attempt. Never share a pass solely because work is in flight.

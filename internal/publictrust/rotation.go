@@ -42,7 +42,7 @@ func SignRotation(private ed25519.PrivateKey, rotation Rotation) (Envelope, erro
 	}
 	digest := sha256.Sum256(key)
 	return Envelope{PayloadType: rotationPayloadType, Payload: base64.StdEncoding.EncodeToString(payload),
-		Signatures: []Signature{{KeyID: "sha256:" + hex.EncodeToString(digest[:]), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(private, pae(rotationPayloadType, payload)))}},
+		Signatures: []Signature{{KeyID: "sha256:" + hex.EncodeToString(digest[:]), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(private, PreAuthEncoding(rotationPayloadType, payload)))}},
 	}, nil
 }
 
@@ -55,7 +55,7 @@ func VerifyRotation(key ed25519.PublicKey, envelope Envelope, endpoint string, s
 		return Rotation{}, ErrSignature
 	}
 	signature, err := base64.StdEncoding.DecodeString(envelope.Signatures[0].Sig)
-	if err != nil || !ed25519.Verify(key, pae(rotationPayloadType, payload), signature) {
+	if err != nil || !ed25519.Verify(key, PreAuthEncoding(rotationPayloadType, payload), signature) {
 		return Rotation{}, ErrSignature
 	}
 	var rotation Rotation

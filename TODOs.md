@@ -45,6 +45,39 @@ records the proposal; implementation and actual-device savings remain open.
   defines the producer, receipt, and fallback checks. Measure cross-commit hit
   rate and total runner minutes with real traffic before changing required gates.
 
+  December 25, LayerCache with Relay CI. Let main reuse each successful
+  full PR check after a squash when the base, tested merge tree, scope,
+  workflow, toolchain, policy and current run attempt match. Require fresh
+  signed evidence from a trusted publisher. Treat missing, stale or
+  unverifiable evidence as a request to run the check. The isolated
+  [resolver](internal/attest/registry.go), [HTTP handler](internal/attest/http.go)
+  and [CLI verifier](internal/cli/attest.go) passed the
+  [offline fixture](docs/ci-optimization/check-attestations.md#verify-a-fresh-synthetic-example)
+  with synthetic GitHub evidence, an ephemeral OIDC issuer and a local
+  store. Race tests cover stale attempts, skipped Fallow steps, changed
+  inputs and substituted receipts. The server independently checks
+  [toolchain identity](docs/ci-optimization/check-attestations.md#toolchain-identity)
+  against GitHub trees and approved job labels. The PR #4801 fixture
+  matches Relay's digest and rejects the missing full-run marker.
+  The offline [PR observation](internal/attest/observation.go) now binds
+  the full check job to its GitHub merge SHA, PR number and main target.
+  [Registry tests](internal/attest/registry_test.go) reject another PR on
+  the same head, missing job identity and expired bindings on stored hits.
+  Rerun controls cover earlier run IDs with later attempts or updates,
+  pending peers and a different head branch.
+  LayerCache owns the [optional portal routes](internal/cli/cloud_attestations.go)
+  and deployment. Relay CI owns planner adoption. The
+  [multi-check test](internal/attest/http_test.go) uses one PR observation
+  for two jobs and rejects an independently invalidated job on lookup.
+  The [five-check fixture](internal/attest/batch_test.go) uses ten GitHub
+  reads per simultaneous batch. Separate planners fetch separate evidence.
+  A skipped step, wrong job ID or wrong toolchain rejects only that check.
+  [Operator tests](internal/cli/cloud_attestations_test.go) cover project
+  isolation, credential rotation and host restrictions. Follow the
+  [observation rollout](docs/ci-optimization/check-attestations.md#enable-one-operator-project).
+  Require a matching live full PR and main run, a negative control and
+  measured fresh outcomes per check before enabling reuse or claiming savings.
+
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the
   application CI owners. October 21 user outcome: prepare the cache, run the

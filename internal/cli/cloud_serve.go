@@ -21,6 +21,7 @@ import (
 )
 
 type cloudFile struct {
+	CheckAttestations       *cloudAttestations               `json:"checkAttestations,omitempty"`
 	PasswordAccountsFile    string                           `json:"passwordAccountsFile,omitempty"`
 	DashboardCostsFile      string                           `json:"dashboardCostsFile,omitempty"`
 	GitHubAPIURL            string                           `json:"githubApiUrl,omitempty"`
@@ -210,6 +211,14 @@ func runServeCloud(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 	defer gateway.Close()
+	if file.CheckAttestations != nil {
+		handler, store, err := file.CheckAttestations.open(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		gateway.RegisterCheckAttestations(handler)
+	}
 	listener, err := net.Listen("tcp", file.Listen)
 	if err != nil {
 		return err
