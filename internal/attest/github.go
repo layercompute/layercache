@@ -56,9 +56,12 @@ type run struct {
 	Attempt                         json.Number `json:"run_attempt"`
 	Event, Status, Conclusion, Path string
 	Repository                      repo
-	HeadRepo                        repo   `json:"head_repository"`
-	HeadSHA                         string `json:"head_sha"`
-	Number                          uint64 `json:"run_number"`
+	HeadRepo                        repo      `json:"head_repository"`
+	HeadSHA                         string    `json:"head_sha"`
+	Number                          uint64    `json:"run_number"`
+	HeadBranch                      string    `json:"head_branch"`
+	StartedAt                       time.Time `json:"run_started_at"`
+	UpdatedAt                       time.Time `json:"updated_at"`
 }
 type job struct {
 	CheckURL string `json:"check_run_url"`
@@ -181,19 +184,31 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 	if history.Total == 0 || history.Total != len(history.Runs) || history.Total > 100 {
 		return zero, errors.New("incomplete workflow history")
 	}
-	var latest run
+	// Reruns retain the original run ID and number. Order attempts by
+	// execution time and reject overlapping updates or an unfinished peer.
+	var chosen run
+	seen := make(map[json.Number]bool)
+	numbers := make(map[uint64]bool)
 	for _, candidate := range history.Runs {
-		if candidate.HeadSHA != head || candidate.Number == 0 || candidate.Number == latest.Number {
+		if candidate.HeadSHA != head || candidate.Number == 0 || numbers[candidate.Number] || candidate.ID == "" || seen[candidate.ID] ||
+			candidate.Status != "completed" || candidate.StartedAt.IsZero() || candidate.UpdatedAt.Before(candidate.StartedAt) {
 			return zero, errors.New("ambiguous workflow history")
 		}
-		if candidate.Number > latest.Number {
-			latest = candidate
+		seen[candidate.ID] = true
+		numbers[candidate.Number] = true
+		if candidate.ID.String() == e.RunID {
+			chosen = candidate
 		}
 	}
-	if latest.ID.String() != e.RunID || latest.Attempt.String() != e.RunAttempt ||
-		latest.Event != "pull_request" || latest.Status != "completed" || latest.Conclusion != "success" ||
-		latest.Path != r.Policy.Workflow || latest.Repository != repository || latest.HeadRepo != repository {
+	if chosen.Attempt.String() != e.RunAttempt || chosen.HeadBranch == "" || chosen.HeadBranch != prs[0].Head.Ref ||
+		chosen.Event != "pull_request" || chosen.Conclusion != "success" ||
+		chosen.Path != r.Policy.Workflow || chosen.Repository != repository || chosen.HeadRepo != repository {
 		return zero, errors.New("ineligible pull request run or attempt")
+	}
+	for _, other := range history.Runs {
+		if other.ID != chosen.ID && (!other.StartedAt.Before(chosen.StartedAt) || other.UpdatedAt.After(chosen.UpdatedAt)) {
+			return zero, errors.New("newer or concurrent workflow attempt")
+		}
 	}
 	// GitHub can report the same head for PRs targeting different branches.
 	// Match the unique full gate from the validated job inventory to its

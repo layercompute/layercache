@@ -200,7 +200,10 @@ caches, PR OIDC tokens and developer claims cannot issue evidence.
    successful `Run fallow-rs/fallow@v3` steps and one successful
    `Enforce test-import coverage gaps`. A PR artifact may suggest IDs only.
 4. The newest workflow run for the PR head must be the same successful PR
-   run and attempt, even on a hit. Incomplete inventories, more than 100
+   run and attempt, with the merged PR's head branch, even on a hit. A
+   rerun retains its original run number. Every other listed run must be
+   complete with an earlier `run_started_at` and an `updated_at` no later
+   than the selected run's. Incomplete inventories, more than 100
    jobs or runs, and GitHub responses over 2 MiB fail closed. A new attempt
    after this read can invalidate a result. Resolve at planning time.
 5. The registry checks the signature, identity, completion and freshness

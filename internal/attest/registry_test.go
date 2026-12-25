@@ -80,14 +80,14 @@ func githubFixture(e Expected, now time.Time, tools toolchain, workflowBytes str
 		"/git/trees/" + githubDir:    fmt.Sprintf(`{"sha":"%s","truncated":false,"tree":[{"path":"actions","type":"tree","mode":"040000","sha":"%s"}]}`, githubDir, tools.Files[0][1]),
 		"/git/commits/" + mainSHA:    fmt.Sprintf(`{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"}]}`, mainSHA, e.TreeSHA, strings.Repeat("f", 40)),
 		"/git/commits/" + e.MergeSHA: fmt.Sprintf(`{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"},{"sha":"%s"}],"committer":{"name":"GitHub"},"verification":{"verified":true},"message":"Merge %s into %s"}`, e.MergeSHA, e.TreeSHA, e.BaseSHA, head, head, e.BaseSHA),
-		pullsPath:                    fmt.Sprintf(`[{"number":42,"merged_at":"%s","merge_commit_sha":"%s","base":{"ref":"main","repo":%s},"head":{"sha":"%s","repo":%s}}]`, completed, mainSHA, repo, head, repo),
+		pullsPath:                    fmt.Sprintf(`[{"number":42,"merged_at":"%s","merge_commit_sha":"%s","base":{"ref":"main","repo":%s},"head":{"ref":"feature","sha":"%s","repo":%s}}]`, completed, mainSHA, repo, head, repo),
 		"/compare/" + e.BaseSHA + "..." + mainSHA + "?per_page=1": `{"status":"ahead","behind_by":0}`,
 		"/contents/" + workflowFile + "?ref=" + e.BaseSHA:         workflowBytes,
 		"/contents/" + workflowFile + "?ref=" + e.MergeSHA:        workflowBytes,
 		jobsRoute(e): fmt.Sprintf(`{"total_count":2,"jobs":[
  {"name":"check","id":777,"check_run_url":"https://api.github.com/repos/relayphone/relay/check-runs/9876",%s,"steps":[{"name":"Full PR %s",%s}]},
  {"name":"fallow","id":%s,"labels":%s,%s,"steps":[%s,%s,{"name":"Enforce test-import coverage gaps",%s},%s]}]}`, job, e.MergeSHA, success, e.CheckRunID, labels, job, action, action, success, action),
-		historyPath: fmt.Sprintf(`{"total_count":1,"workflow_runs":[{"id":%s,"run_number":42,"run_attempt":%s,"head_sha":"%s","event":"pull_request","path":"%s","repository":%s,"head_repository":%s,%s,"pull_requests":[]}]}`, e.RunID, e.RunAttempt, head, workflowFile, repo, repo, success),
+		historyPath: fmt.Sprintf(`{"total_count":1,"workflow_runs":[{"id":%s,"run_number":42,"run_attempt":%s,"head_sha":"%s","head_branch":"feature","run_started_at":"%s","updated_at":"%s","event":"pull_request","path":"%s","repository":%s,"head_repository":%s,%s,"pull_requests":[]}]}`, e.RunID, e.RunAttempt, head, now.Add(-time.Minute).Format(time.RFC3339Nano), completed, workflowFile, repo, repo, success),
 	}
 }
 
@@ -282,6 +282,29 @@ func TestRegistry(t *testing.T) {
 		t.Fatal("canceled lookup succeeded")
 	}
 
+	original := api[historyPath]
+	for _, peer := range []struct {
+		name, status  string
+		start, update time.Duration
+		eligible      bool
+	}{
+		{"earlier failure", "completed", -3 * time.Minute, -2 * time.Minute, true},
+		{"same update", "completed", -3 * time.Minute, 0, true},
+		{"older ID rerun later", "completed", -30 * time.Second, 0, false},
+		{"equal start", "completed", -time.Minute, 0, false},
+		{"updated later", "completed", -3 * time.Minute, time.Second, false},
+		{"pending older ID", "in_progress", -3 * time.Minute, -2 * time.Minute, false},
+	} {
+		t.Run(peer.name, func(t *testing.T) {
+			defer func() { api[historyPath] = original }()
+			other := fmt.Sprintf(`{"id":42,"run_number":41,"head_sha":"%s","status":"%s","conclusion":"failure","run_attempt":2,"run_started_at":"%s","updated_at":"%s"}`, head, peer.status, now.Add(peer.start).Format(time.RFC3339), now.Add(peer.update).Format(time.RFC3339))
+			api[historyPath] = strings.Replace(original, `"total_count":1,"workflow_runs":[`, `"total_count":2,"workflow_runs":[`+other+",", 1)
+			if _, err := r.Lookup(ctx, read, e, MaxAge); (err == nil) != peer.eligible {
+				t.Fatal("wrong eligibility for competing attempt", err)
+			}
+		})
+	}
+
 	merge := "/git/commits/" + e.MergeSHA
 	for _, tc := range []struct{ name, route, before, after string }{
 		{"wrong label", jobsPath, fallowLabel, "wrong-runner"},
@@ -316,6 +339,11 @@ func TestRegistry(t *testing.T) {
 		{"other merge", jobsPath, e.MergeSHA, e.BaseSHA},
 		{"missing audit", jobsPath, "Run fallow-rs/fallow@v3", "irrelevant"},
 		{"skipped work", jobsPath, `coverage gaps","status":"completed","conclusion":"success`, `coverage gaps","status":"completed","conclusion":"skipped`},
+		{"different head branch", historyPath, "feature", "other"},
+		{"missing head branch", historyPath, "head_branch", "unknown"},
+		{"missing head ref", pullsPath, "feature", ""},
+		{"missing start", historyPath, "run_started_at", "unknown"},
+		{"missing update", historyPath, "updated_at", "unknown"},
 		{"failed run", historyPath, "success", "failure"},
 		{"rerun", historyPath, `"run_attempt":1`, `"run_attempt":2`},
 		{"other event", historyPath, "pull_request", "push"},
