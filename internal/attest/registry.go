@@ -12,6 +12,7 @@ import (
 
 	"github.com/layercache/layercache/internal/artifact"
 	"github.com/layercache/layercache/internal/githubauth"
+	"golang.org/x/sync/singleflight"
 )
 
 const Integration = "ci-attestation"
@@ -42,6 +43,8 @@ type Registry struct {
 	GitHub   http.RoundTripper
 	OIDC     *githubauth.OIDCVerifier
 	observed observations
+	reads    chan struct{}
+	objects  singleflight.Group
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {
@@ -91,6 +94,9 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 		(id.JobWorkflowRef != "" && id.JobWorkflowRef != id.WorkflowRef) || id.RunAttempt != "1" ||
 		(id.RunnerEnvironment != "github-hosted" && id.RunnerEnvironment != "self-hosted") || id.RunnerEnvironment != r.Policy.RunnerEnvironment {
 		return nil, errPlanner
+	}
+	if !r.observed.hasAttempt(e, time.Now()) {
+		return nil, artifact.ErrNotFound
 	}
 	completed, err := r.confirmCheck(ctx, e, id.Commit)
 	if err != nil {

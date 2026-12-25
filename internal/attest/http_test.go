@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -124,5 +125,82 @@ func TestDeployment(t *testing.T) {
 	}
 	if _, err := NewHandler([]byte(raw), nil, fakeGitHub{}, private); err == nil {
 		t.Fatal("missing store accepted")
+	}
+}
+
+func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
+	ctx := t.Context()
+	store, err := artifact.Open(ctx, t.TempDir(), 16<<20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := example()
+	second := e
+	second.Check, second.CheckRunID = "typecheck", "7654322"
+	p := testPolicy(e)
+	p.Labels[second.Check] = []string{fallowLabel}
+	p.Steps[second.Check] = map[string]int{"Compile": 1}
+	api := githubFixture(e, time.Now().UTC().Add(-time.Minute), fixtureTools(), workflow)
+	var page jobs
+	if err := json.Unmarshal([]byte(api[jobsPath]), &page); err != nil {
+		t.Fatal(err)
+	}
+	extra := page.Jobs[1]
+	extra.Name, extra.ID = second.Check, json.Number(second.CheckRunID)
+	extra.Steps = append(extra.Steps[:0:0], extra.Steps[0])
+	extra.Steps[0].Name = "Compile"
+	page.Jobs = append(page.Jobs, extra)
+	page.Total++
+	api[jobsPath] = string(marshal(t, page))
+	cfg := deployment{Policy: p, PublicKey: base64.StdEncoding.EncodeToString(public), MaxAgeSeconds: 3600}
+	h, err := NewHandler(marshal(t, cfg), store, api, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := h.(*handler)
+	r := &server.registry
+	mint := issuer(t, r)
+	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
+		t.Fatal(err)
+	}
+	token := mint("resolve", nil)
+	done := make(chan error, 2)
+	for _, check := range []Expected{e, second} {
+		go func() {
+			body, err := r.Resolve(ctx, token, check, time.Hour)
+			if err == nil {
+				_, err = Verify(body, public, check, time.Now(), time.Hour)
+			}
+			done <- err
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	page.Jobs[2].Steps[0].Conclusion = "skipped"
+	api[jobsPath] = string(marshal(t, page))
+	if _, err := r.Resolve(ctx, token, second, time.Hour); err == nil {
+		t.Fatal("skipped step accepted on hit")
+	}
+	if _, err := r.Resolve(ctx, token, e, time.Hour); err != nil {
+		t.Fatal("unrelated eligible check lost", err)
+	}
+	for range cap(server.inflight) {
+		server.inflight <- struct{}{}
+	}
+	req := httptest.NewRequest("POST", ResolvePath, bytes.NewReader(marshal(t, e)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	server.ServeHTTP(w, req)
+	if w.Code != 503 || w.Body.Len() != 0 {
+		t.Fatal("overloaded signer did not fail closed")
 	}
 }

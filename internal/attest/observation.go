@@ -52,6 +52,19 @@ func (s *observations) record(b binding, issued time.Time) error {
 	return nil
 }
 
+// A negative result avoids unnecessary GitHub reads after a restart or
+// skipped observer. A positive result still requires the exact PR and job.
+func (s *observations) hasAttempt(e Expected, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for b, until := range s.expiry {
+		if now.Before(until) && b.project == e.Project && b.repositoryID == e.RepositoryID && b.run == e.RunID && b.attempt == e.RunAttempt && b.merge == e.MergeSHA {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *observations) matches(b binding, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

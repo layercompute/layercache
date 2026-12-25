@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/layercache/layercache/internal/githubauth"
@@ -16,24 +17,25 @@ import (
 // github reads only fixed GitHub API routes built from validated coordinates.
 // The caller cannot supply an API endpoint, credentials, or assertion body.
 func (r *Registry) github(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubauth.DefaultAPIURL+"/repos/"+r.Policy.Repository+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if _, raw := out.(string); raw {
-		req.Header.Set("Accept", "application/vnd.github.raw+json")
-	}
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	res, err := r.GitHub.RoundTrip(req)
-	if err != nil {
-		return errors.New("GitHub attestation evidence unavailable")
-	}
-	defer res.Body.Close()
-	const limit = 2 << 20
-	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if res.StatusCode != http.StatusOK || err != nil || len(body) > limit {
-		return errors.New("incomplete GitHub attestation evidence")
+	_, raw := out.(string)
+	var body []byte
+	var err error
+	// Share only concurrent reads of immutable Git objects within this
+	// registry. Every planner still checks its own identity, job and history.
+	if strings.HasPrefix(path, "/git/") || strings.HasPrefix(path, "/contents/") {
+		result, err, _ := r.objects.Do(path, func() (any, error) { return r.readGitHub(ctx, path, raw) })
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		body = result.([]byte)
+	} else {
+		body, err = r.readGitHub(ctx, path, raw)
+		if err != nil {
+			return err
+		}
 	}
 	if want, raw := out.(string); raw {
 		if hash(body) != want {
@@ -42,6 +44,37 @@ func (r *Registry) github(ctx context.Context, path string, out any) error {
 		return nil
 	}
 	return json.Unmarshal(body, out)
+}
+
+func (r *Registry) readGitHub(ctx context.Context, path string, raw bool) ([]byte, error) {
+	if r.reads != nil {
+		select {
+		case r.reads <- struct{}{}:
+			defer func() { <-r.reads }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubauth.DefaultAPIURL+"/repos/"+r.Policy.Repository+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if raw {
+		req.Header.Set("Accept", "application/vnd.github.raw+json")
+	}
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	res, err := r.GitHub.RoundTrip(req)
+	if err != nil {
+		return nil, errors.New("GitHub attestation evidence unavailable")
+	}
+	defer res.Body.Close()
+	const limit = 2 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if res.StatusCode != http.StatusOK || err != nil || len(body) > limit {
+		return nil, errors.New("incomplete GitHub attestation evidence")
+	}
+	return body, nil
 }
 
 type repo struct {

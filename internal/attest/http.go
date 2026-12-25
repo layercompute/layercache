@@ -27,6 +27,16 @@ type deployment struct {
 	MaxAgeSeconds int    `json:"maxAgeSeconds"`
 }
 
+// DeploymentPolicy exposes the project binding for comparison with the
+// operator project. NewHandler also validates the full policy and key pair.
+func DeploymentPolicy(config []byte) (Policy, error) {
+	var cfg deployment
+	if err := decode(config, &cfg); err != nil {
+		return Policy{}, errors.New("invalid attestation deployment JSON")
+	}
+	return cfg.Policy, nil
+}
+
 // NewHandler validates a single project's deployment before use. The private
 // key and authenticated transport are separate server-held dependencies.
 // Construction never installs a route or makes a network request.
@@ -59,11 +69,19 @@ func NewHandler(config []byte, store *artifact.Store, github http.RoundTripper, 
 		!signer.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(key)) || store == nil || github == nil {
 		return nil, errors.New("attestation registry requires storage, GitHub access and matching signing keys")
 	}
-	return &handler{registry: Registry{Policy: p, Store: store, Signer: ed25519.NewKeyFromSeed(signer.Seed()), PublicKey: key, GitHub: github, OIDC: &githubauth.OIDCVerifier{}},
-		maxAge: time.Duration(cfg.MaxAgeSeconds) * time.Second}, nil
+	return &handler{
+		inflight: make(chan struct{}, 8),
+		registry: Registry{
+			reads: make(chan struct{}, 6), Policy: p, Store: store,
+			Signer: ed25519.NewKeyFromSeed(signer.Seed()), PublicKey: key,
+			GitHub: github, OIDC: &githubauth.OIDCVerifier{},
+		},
+		maxAge: time.Duration(cfg.MaxAgeSeconds) * time.Second,
+	}, nil
 }
 
 type handler struct {
+	inflight chan struct{}
 	registry Registry
 	maxAge   time.Duration
 }
@@ -90,6 +108,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !ok || token == "" || len(token) > 32<<10 || strings.ContainsAny(token, " \r\n\t") || len(req.Header.Values("Authorization")) != 1 {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
+	}
+	select {
+	case h.inflight <- struct{}{}:
+		defer func() { <-h.inflight }()
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	// Bound slow request bodies on these routes only. Other portal routes
+	// can stream much larger artifacts.
+	controller := http.NewResponseController(w)
+	if controller.SetReadDeadline(time.Now().Add(3*time.Second)) == nil {
+		defer controller.SetReadDeadline(time.Time{})
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, MaxBytes))
 	if err != nil {

@@ -65,10 +65,15 @@ records the proposal; implementation and actual-device savings remain open.
   the same head, missing job identity and expired bindings on stored hits.
   Rerun controls cover earlier run IDs with later attempts or updates,
   pending peers and a different head branch.
-  Confirm the [observation contract](docs/ci-optimization/check-attestations.md#bind-the-full-pr-job-to-the-merge)
-  against real runner claims before adoption. No routes or gates are enabled.
-  Verify the full-only marker, identical audit baseline, live auth and
-  shadow timing with Relay CI before enabling reuse or claiming savings.
+  LayerCache owns the [optional portal routes](internal/cli/cloud_attestations.go)
+  and deployment. Relay CI owns planner adoption. The
+  [multi-check test](internal/attest/http_test.go) uses one PR observation
+  for two jobs and rejects an independently invalidated job on lookup.
+  [Operator tests](internal/cli/cloud_attestations_test.go) cover project
+  isolation, credential rotation and host restrictions. Follow the
+  [observation rollout](docs/ci-optimization/check-attestations.md#enable-one-operator-project).
+  Require a matching live full PR and main run, a negative control and
+  measured fresh outcomes per check before enabling reuse or claiming savings.
 
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the
