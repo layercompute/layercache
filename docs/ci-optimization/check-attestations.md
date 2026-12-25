@@ -35,6 +35,15 @@ Only a protected configuration may supply the trusted public key in real
 use. There is no signing command. The offline verifier cannot observe a
 subsequent rerun or prove where the planner got its inputs.
 
+For offline planner interoperability, the same Go test accepts
+`LAYERCACHE_ATTEST_FIXTURE_INPUT` pointing to a separate directory with
+Relay's `expected.json`, raw `check.yml` and `toolchain.json` in the format
+below. An optional `completedAt.txt` supplies a recent UTC RFC 3339 job
+time. The handler enforces real freshness. The test checks that omitting
+the marker prevents issuance, then simulates a successful full PR check.
+Only the test reads these files. Never use these synthetic responses to
+qualify a real job.
+
 ## Identity and signature
 
 [Expected](../../internal/attest/statement.go) uses the following JSON
@@ -46,7 +55,7 @@ Reject duplicates, additional fields and inputs over 32 KiB.
 | `project`, `repository`, `repositoryId` | Stable project, GitHub owner/repo and decimal repository ID |
 | `baseSha`, `treeSha` | Main push's exact before commit and after tree |
 | `check`, `scope` | Exact job name and `full-pull-request` |
-| `workflowSha256`, `toolchainSha256`, `policySha256` | Raw workflow bytes, planner-defined toolchain inputs, approved reuse policy |
+| `workflowSha256`, `toolchainSha256`, `policySha256` | Raw workflow bytes, verified toolchain inputs, approved reuse policy |
 | `runId`, `runAttempt`, `mergeSha`, `checkRunId` | Full PR run, attempt, GitHub test merge commit and exact job ID |
 
 Git object IDs use 40 lowercase hex digits. SHA-256 values use 64 lowercase
@@ -70,6 +79,25 @@ Ed25519 signature over the DSSE pre-authentication encoding of those
 payload bytes. The key ID is `sha256:` followed by the lowercase hex SHA-256
 of the pinned 32-byte public key. The CLI takes that public key in standard
 padded Base64.
+
+### Toolchain identity
+
+The [resolver](../../internal/attest/toolchain.go) reads two nonrecursive
+GitHub trees at the verified merge tree and its `.github` directory. It
+requires a complete response for each requested object, an actions tree,
+and three ordinary files. It sorts the Fallow job's runner labels and
+requires an exact match to the operator's approved set. The aggregate
+job's runner can differ. The toolchain digest covers the UTF-8 bytes of
+this compact JSON in the displayed order without a trailing newline.
+
+```json
+{"files":[[".github/actions","<tree ID>"],[".node-version","<blob ID>"],["package.json","<blob ID>"],["pnpm-lock.yaml","<blob ID>"]],"labels":["warp-ubuntu-2404-x64-2x"]}
+```
+
+For Relay PR #4801 the [test vector](../../internal/attest/registry_test.go)
+gives `04ac01c422475e23e47eb61892d8432598c1540a4e6d03e01f1d6410ac86a43c`.
+This confirms the digest calculation. The original run lacked the required
+marker and remains ineligible.
 
 ## HTTP contract
 
@@ -97,7 +125,9 @@ Bound header and body reads at the hosting server as well as the client.
 
 Configuration contains `publicKey`, `maxAgeSeconds` (1 to 86,400) and
 `policy`. The latter contains `project`, `repository`, `repositoryId`,
-`workflow`, `policySha256`, `runnerEnvironment` and `steps`. Steps maps
+`workflow`, `policySha256`, `runnerEnvironment`, `labels` and `steps`.
+For every check, `labels` supplies the exact sorted nonempty list of
+permitted runner labels, without duplicates. The `steps` field maps
 each eligible job name to required step names and exact positive counts.
 The constructor checks the key pair, policy shape and required dependencies.
 The operator must independently approve the policy digest and step mapping.
@@ -125,9 +155,9 @@ caches, PR OIDC tokens and developer claims cannot issue evidence.
 
 1. The planner must verify the protected main push, exact event before SHA,
    first attempt, unchanged check semantics and non-forced update. It must
-   derive toolchain and policy inputs independently. The server binds the
-   opaque toolchain digest to the signed result. Tree equality covers files
-   in Git. Neither proves equivalence of mutable external tools or services.
+   derive toolchain and policy inputs independently. The server recomputes
+   the toolchain digest before issuing or accepting stored evidence. This
+   cannot prove equivalence of mutable external tools or services.
 2. The server verifies main push OIDC, including repository ID, workflow
    and runner environment. It checks the main tree and base ancestry, one
    associated merged same-repository PR targeting main, and the verified

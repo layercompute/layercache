@@ -13,7 +13,7 @@ import (
 	"github.com/layercache/layercache/internal/artifact"
 )
 
-func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.PublicKey, private ed25519.PrivateKey) ([]byte, []byte, []byte) {
+func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.PublicKey, private ed25519.PrivateKey, tools toolchain, workflowBytes string) ([]byte, []byte, []byte) {
 	t.Helper()
 	store, err := artifact.Open(t.Context(), t.TempDir(), 16<<20, 0)
 	if err != nil {
@@ -22,7 +22,7 @@ func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.P
 	defer store.Close()
 	cfg := deployment{Policy: testPolicy(e), PublicKey: base64.StdEncoding.EncodeToString(public), MaxAgeSeconds: 86400}
 	config := marshal(t, cfg)
-	api := githubFixture(e, completed)
+	api := githubFixture(e, completed, tools, workflowBytes)
 	server, err := NewHandler(config, store, api, private)
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +54,13 @@ func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.P
 	request("POST", ResolvePath, resolve, jsonType, strings.Repeat("x", MaxBytes+1), 413)
 	request("POST", ResolvePath, resolve, jsonType, `{"passed":true,`+input[1:], 400)
 	request("POST", LookupPath, read, jsonType, input, 404)
+	// Without a full-only marker the historical run must not qualify.
+	route := jobsRoute(e)
+	marked := api[route]
+	api[route] = strings.Replace(marked, "Full PR "+e.MergeSHA, "Unmarked", 1)
+	request("POST", ResolvePath, resolve, jsonType, input, 404)
+	api[route] = marked
+	request("POST", LookupPath, read, jsonType, input, 404)
 	w := request("POST", ResolvePath, resolve, jsonType, input, 200)
 	if w.Header().Get("Content-Type") != jsonType {
 		t.Fatal("wrong response media type")
@@ -82,15 +89,17 @@ func TestDeployment(t *testing.T) {
 	raw := string(marshal(t, cfg))
 	for name, bad := range map[string]string{
 		"missing": "{}", "unknown": `{"issuer":"other",` + raw[1:], "duplicate": `{"publicKey":"other",` + raw[1:],
-		"invalid name":   strings.Replace(raw, "relayphone/relay", "../other", 1),
-		"bad workflow":   strings.Replace(raw, workflowFile, "../check.yml", 1),
-		"empty project":  strings.Replace(raw, cfg.Policy.Project, "", 1),
-		"missing policy": strings.Replace(raw, cfg.Policy.PolicySHA256, "", 1),
-		"empty step":     strings.Replace(raw, "Enforce test-import coverage gaps", "", 1),
-		"invalid count":  strings.Replace(raw, `@v3":3`, `@v3":0`, 1),
-		"overlong":       strings.Replace(raw, "86400", "86401", 1),
-		"unknown runner": strings.Replace(raw, "self-hosted", "unknown", 1),
-		"wrong key":      strings.Replace(raw, cfg.PublicKey, base64.StdEncoding.EncodeToString(make([]byte, 32)), 1),
+		"invalid name":     strings.Replace(raw, "relayphone/relay", "../other", 1),
+		"bad workflow":     strings.Replace(raw, workflowFile, "../check.yml", 1),
+		"empty project":    strings.Replace(raw, cfg.Policy.Project, "", 1),
+		"missing policy":   strings.Replace(raw, cfg.Policy.PolicySHA256, "", 1),
+		"no labels":        strings.Replace(raw, `["`+fallowLabel+`"]`, "[]", 1),
+		"duplicate labels": strings.Replace(raw, fallowLabel, fallowLabel+`","`+fallowLabel, 1),
+		"empty step":       strings.Replace(raw, "Enforce test-import coverage gaps", "", 1),
+		"invalid count":    strings.Replace(raw, `@v3":3`, `@v3":0`, 1),
+		"overlong":         strings.Replace(raw, "86400", "86401", 1),
+		"unknown runner":   strings.Replace(raw, "self-hosted", "unknown", 1),
+		"wrong key":        strings.Replace(raw, cfg.PublicKey, base64.StdEncoding.EncodeToString(make([]byte, 32)), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := NewHandler([]byte(bad), store, fakeGitHub{}, private); err == nil {

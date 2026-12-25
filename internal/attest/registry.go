@@ -27,6 +27,7 @@ type Policy struct {
 	Workflow          string                    `json:"workflow"`
 	PolicySHA256      string                    `json:"policySha256"`
 	RunnerEnvironment string                    `json:"runnerEnvironment"`
+	Labels            map[string][]string       `json:"labels"`
 	Steps             map[string]map[string]int `json:"steps"`
 }
 
@@ -49,7 +50,7 @@ func (p Policy) coordinate(e Expected) (artifact.Key, error) {
 	}
 	if p.Project != e.Project || p.Repository != e.Repository || p.RepositoryID != e.RepositoryID ||
 		!workflowPath.MatchString(p.Workflow) || len(p.Steps[e.Check]) == 0 || e.Check == "check" || e.Scope != "full-pull-request" ||
-		p.PolicySHA256 != e.PolicySHA256 {
+		p.PolicySHA256 != e.PolicySHA256 || !approvedLabels(p.Labels[e.Check]) {
 		return artifact.Key{}, errors.New("check outside project attestation policy")
 	}
 	return artifact.Key{Project: p.Project, Integration: Integration, Compatibility: "v1", Native: key}, nil

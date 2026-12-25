@@ -39,12 +39,12 @@ func NewHandler(config []byte, store *artifact.Store, github http.RoundTripper, 
 	if err != nil || id == 0 || strconv.FormatUint(id, 10) != p.RepositoryID || !repositoryName.MatchString(p.Repository) ||
 		len(p.Repository) > 512 || !validLabel(p.Project) || !workflowPath.MatchString(p.Workflow) ||
 		!digest.MatchString(p.PolicySHA256) || (p.RunnerEnvironment != "github-hosted" && p.RunnerEnvironment != "self-hosted") ||
-		len(p.Steps) == 0 || cfg.MaxAgeSeconds < 1 || cfg.MaxAgeSeconds > int(MaxAge/time.Second) {
+		len(p.Steps) == 0 || len(p.Labels) != len(p.Steps) || cfg.MaxAgeSeconds < 1 || cfg.MaxAgeSeconds > int(MaxAge/time.Second) {
 		return nil, errors.New("invalid project attestation policy")
 	}
 	for check, steps := range p.Steps {
-		if !validLabel(check) || check == "check" || len(steps) == 0 {
-			return nil, errors.New("missing attestation job or steps")
+		if !validLabel(check) || check == "check" || len(steps) == 0 || !approvedLabels(p.Labels[check]) {
+			return nil, errors.New("invalid attestation job, steps or labels")
 		}
 		for name, count := range steps {
 			if !validLabel(name) || count <= 0 {

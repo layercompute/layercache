@@ -55,7 +55,11 @@ records the proposal; implementation and actual-device savings remain open.
   [offline fixture](docs/ci-optimization/check-attestations.md#verify-a-fresh-synthetic-example)
   with synthetic GitHub evidence, an ephemeral OIDC issuer and a local
   store. Race tests cover stale attempts, skipped Fallow steps, changed
-  inputs and substituted receipts. No routes or gates are enabled.
+  inputs and substituted receipts. The server independently checks
+  [toolchain identity](docs/ci-optimization/check-attestations.md#toolchain-identity)
+  against GitHub trees and approved job labels. The PR #4801 fixture
+  matches Relay's digest and rejects the missing full-run marker.
+  No routes or gates are enabled.
   Verify the full-only marker, identical audit baseline, live auth and
   shadow timing with Relay CI before enabling reuse or claiming savings.
 

@@ -61,6 +61,7 @@ type run struct {
 	Number                          uint64 `json:"run_number"`
 }
 type job struct {
+	Labels  []string
 	ID      json.Number
 	RunID   json.Number `json:"run_id"`
 	Attempt json.Number `json:"run_attempt"`
@@ -133,6 +134,12 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 	// Bound API fan-out within the planner deadline. No retries on a miss.
 	group, work := errgroup.WithContext(ctx)
 	group.SetLimit(3)
+	var tc toolchain
+	group.Go(func() error {
+		var err error
+		tc, err = r.toolchain(work, e.TreeSHA)
+		return err
+	})
 	for _, req := range requests {
 		group.Go(func() error { return r.github(work, req.route, req.out) })
 	}
@@ -155,7 +162,7 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 		merge.Message != "Merge "+head+" into "+e.BaseSHA {
 		return zero, errors.New("invalid GitHub PR merge")
 	}
-	completed, err := page.validate(e, head, r.Policy.Steps[e.Check])
+	completed, err := page.validate(e, head, r.Policy, tc)
 	if err != nil {
 		return zero, err
 	}
@@ -189,7 +196,7 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 	return completed, nil
 }
 
-func (page jobs) validate(e Expected, head string, steps map[string]int) (time.Time, error) {
+func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) (time.Time, error) {
 	var zero time.Time
 	if page.Total != len(page.Jobs) || page.Total > 100 {
 		return zero, errors.New("incomplete PR job inventory")
@@ -213,7 +220,10 @@ func (page jobs) validate(e Expected, head string, steps map[string]int) (time.T
 			if !completed.IsZero() || j.ID.String() != e.CheckRunID {
 				return zero, errors.New("ambiguous test job")
 			}
-			for step, count := range steps {
+			if !tc.matches(j.Labels, policy.Labels[e.Check], e.ToolchainSHA256) {
+				return zero, errors.New("job labels or toolchain digest mismatch")
+			}
+			for step, count := range policy.Steps[e.Check] {
 				if !j.passed(step, count) {
 					return zero, errors.New("missing required test step")
 				}
