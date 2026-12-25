@@ -61,11 +61,12 @@ type run struct {
 	Number                          uint64 `json:"run_number"`
 }
 type job struct {
-	Labels  []string
-	ID      json.Number
-	RunID   json.Number `json:"run_id"`
-	Attempt json.Number `json:"run_attempt"`
-	HeadSHA string      `json:"head_sha"`
+	CheckURL string `json:"check_run_url"`
+	Labels   []string
+	ID       json.Number
+	RunID    json.Number `json:"run_id"`
+	Attempt  json.Number `json:"run_attempt"`
+	HeadSHA  string      `json:"head_sha"`
 
 	Name, Status, Conclusion string
 	CompletedAt              time.Time `json:"completed_at"`
@@ -94,8 +95,9 @@ type commit struct {
 }
 
 type pull struct {
-	MergedAt   time.Time `json:"merged_at"`
-	MergeSHA   string    `json:"merge_commit_sha"`
+	Number     json.Number `json:"number"`
+	MergedAt   time.Time   `json:"merged_at"`
+	MergeSHA   string      `json:"merge_commit_sha"`
 	Base, Head struct {
 		SHA, Ref string
 		Repo     repo
@@ -193,7 +195,19 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, mainSHA string)
 		latest.Path != r.Policy.Workflow || latest.Repository != repository || latest.HeadRepo != repository {
 		return zero, errors.New("ineligible pull request run or attempt")
 	}
-	return completed, nil
+	// GitHub can report the same head for PRs targeting different branches.
+	// Match the unique full gate from the validated job inventory to its
+	// independently observed PR identity, even when returning a stored receipt.
+	for _, j := range page.Jobs {
+		if j.Name == "check" && r.observed.matches(binding{
+			project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: r.Policy.Workflow,
+			run: e.RunID, attempt: e.RunAttempt, ref: "refs/pull/" + prs[0].Number.String() + "/merge",
+			merge: e.MergeSHA, checkURL: j.CheckURL,
+		}, time.Now()) {
+			return completed, nil
+		}
+	}
+	return zero, errors.New("missing or expired full PR job observation")
 }
 
 func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) (time.Time, error) {

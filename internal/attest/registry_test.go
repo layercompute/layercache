@@ -80,12 +80,12 @@ func githubFixture(e Expected, now time.Time, tools toolchain, workflowBytes str
 		"/git/trees/" + githubDir:    fmt.Sprintf(`{"sha":"%s","truncated":false,"tree":[{"path":"actions","type":"tree","mode":"040000","sha":"%s"}]}`, githubDir, tools.Files[0][1]),
 		"/git/commits/" + mainSHA:    fmt.Sprintf(`{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"}]}`, mainSHA, e.TreeSHA, strings.Repeat("f", 40)),
 		"/git/commits/" + e.MergeSHA: fmt.Sprintf(`{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"},{"sha":"%s"}],"committer":{"name":"GitHub"},"verification":{"verified":true},"message":"Merge %s into %s"}`, e.MergeSHA, e.TreeSHA, e.BaseSHA, head, head, e.BaseSHA),
-		pullsPath:                    fmt.Sprintf(`[{"merged_at":"%s","merge_commit_sha":"%s","base":{"ref":"main","repo":%s},"head":{"sha":"%s","repo":%s}}]`, completed, mainSHA, repo, head, repo),
+		pullsPath:                    fmt.Sprintf(`[{"number":42,"merged_at":"%s","merge_commit_sha":"%s","base":{"ref":"main","repo":%s},"head":{"sha":"%s","repo":%s}}]`, completed, mainSHA, repo, head, repo),
 		"/compare/" + e.BaseSHA + "..." + mainSHA + "?per_page=1": `{"status":"ahead","behind_by":0}`,
 		"/contents/" + workflowFile + "?ref=" + e.BaseSHA:         workflowBytes,
 		"/contents/" + workflowFile + "?ref=" + e.MergeSHA:        workflowBytes,
 		jobsRoute(e): fmt.Sprintf(`{"total_count":2,"jobs":[
- {"name":"check","id":777,%s,"steps":[{"name":"Full PR %s",%s}]},
+ {"name":"check","id":777,"check_run_url":"https://api.github.com/repos/relayphone/relay/check-runs/9876",%s,"steps":[{"name":"Full PR %s",%s}]},
  {"name":"fallow","id":%s,"labels":%s,%s,"steps":[%s,%s,{"name":"Enforce test-import coverage gaps",%s},%s]}]}`, job, e.MergeSHA, success, e.CheckRunID, labels, job, action, action, success, action),
 		historyPath: fmt.Sprintf(`{"total_count":1,"workflow_runs":[{"id":%s,"run_number":42,"run_attempt":%s,"head_sha":"%s","event":"pull_request","path":"%s","repository":%s,"head_repository":%s,%s,"pull_requests":[]}]}`, e.RunID, e.RunAttempt, head, workflowFile, repo, repo, success),
 	}
@@ -125,6 +125,16 @@ func issuer(t *testing.T, r *Registry) func(string, map[string]any) string {
 			t.Fatal(err)
 		}
 		return body + "." + enc(sig)
+	}
+}
+
+func prClaims(e Expected, number string) map[string]any {
+	ref := "refs/pull/" + number + "/merge"
+	return map[string]any{
+		"sub": "repo:" + e.Repository + ":pull_request", "event_name": "pull_request",
+		"run_id": e.RunID, "run_attempt": e.RunAttempt, "check_run_id": "9876",
+		"ref": ref, "sha": e.MergeSHA, "base_ref": "main", "workflow_sha": e.MergeSHA,
+		"workflow_ref": e.Repository + "/" + workflowFile + "@" + ref,
 	}
 }
 
@@ -170,6 +180,46 @@ func TestRegistry(t *testing.T) {
 	}
 	if _, err := r.Lookup(ctx, read, e, MaxAge); err == nil {
 		t.Fatal("unauthorized issuance wrote a receipt")
+	}
+	if _, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil {
+		t.Fatal("issued on head and marker alone")
+	}
+	for name, value := range map[string]string{
+		"event_name": "push", "base_ref": "release", "workflow_sha": head, "ref": "refs/pull/42/head",
+		"repository_id": "123", "repository": "other/repo", "check_run_id": "", "sub": "developer",
+		"runner_environment": "github-hosted", "workflow_ref": "other", "job_workflow_ref": "untrusted",
+		"run_id": "", "run_attempt": "", "sha": "", "aud": "other",
+	} {
+		t.Run("observation "+name, func(t *testing.T) {
+			claims := prClaims(e, "42")
+			claims[name] = value
+			if err := r.observe(ctx, mint("observe", claims)); err == nil {
+				t.Fatal("accepted invalid PR identity")
+			}
+		})
+	}
+	// A genuine identity from a different gate must not authorize this one.
+	for name, value := range map[string]string{"run_id": "112233", "run_attempt": "2", "check_run_id": e.CheckRunID, "sha": head, "number": "43"} {
+		t.Run("mismatched "+name, func(t *testing.T) {
+			claims := prClaims(e, "42")
+			if name == "number" {
+				claims = prClaims(e, value)
+			} else {
+				claims[name] = value
+				if name == "sha" {
+					claims["workflow_sha"] = value
+				}
+			}
+			if err := r.observe(ctx, mint("observe", claims)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil {
+				t.Fatal("issued from mismatched observation")
+			}
+		})
+	}
+	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
+		t.Fatal(err)
 	}
 	data, err := r.Resolve(ctx, resolve, e, MaxAge)
 	if err != nil {
@@ -246,6 +296,10 @@ func TestRegistry(t *testing.T) {
 		{"different main tree", "/git/commits/" + mainSHA, e.TreeSHA, head},
 		{"diverged", "/compare/" + e.BaseSHA + "..." + mainSHA + "?per_page=1", "ahead", "diverged"},
 		{"fork", pullsPath, "1367664458", "666"},
+		{"different PR same head", pullsPath, `"number":42`, `"number":44`},
+		{"missing PR number", pullsPath, `"number":42,`, ""},
+		{"missing check URL", jobsPath, "check_run_url", "unknown"},
+		{"other check URL", jobsPath, "/check-runs/9876", "/check-runs/123"},
 		{"wrong PR head", pullsPath, head, e.BaseSHA},
 		{"wrong PR base", pullsPath, "main", "other"},
 		{"wrong parent", merge, e.BaseSHA, head},
@@ -278,5 +332,36 @@ func TestRegistry(t *testing.T) {
 				t.Fatal("stale receipt qualified")
 			}
 		})
+	}
+
+	for b := range r.observed.expiry {
+		r.observed.expiry[b] = time.Now().Add(-time.Second)
+	}
+	if _, err := r.Lookup(ctx, read, e, MaxAge); err == nil {
+		t.Fatal("lookup accepted a stored receipt after observation expiry")
+	}
+	if _, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil {
+		t.Fatal("resolution accepted a stored receipt after observation expiry")
+	}
+}
+
+func TestBoundedObservations(t *testing.T) {
+	var s observations
+	issued := time.Now().Add(-time.Minute)
+	for i := range maxObservations {
+		if err := s.record(binding{run: fmt.Sprint(i)}, issued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := binding{run: "0"}
+	if err := s.record(b, time.Now()); err != nil || s.matches(b, issued.Add(observationLifetime)) {
+		t.Fatal("duplicate observation extended expiry or was not idempotent")
+	}
+	if err := s.record(binding{run: "another"}, time.Now()); err == nil {
+		t.Fatal("capacity ignored")
+	}
+	s.expiry[b] = time.Now()
+	if err := s.record(binding{run: "another"}, time.Now()); err != nil || len(s.expiry) != maxObservations {
+		t.Fatal("expired observation did not free capacity", err)
 	}
 }

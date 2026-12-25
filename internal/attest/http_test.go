@@ -54,6 +54,15 @@ func httpFixture(t *testing.T, e Expected, completed time.Time, public ed25519.P
 	request("POST", ResolvePath, resolve, jsonType, strings.Repeat("x", MaxBytes+1), 413)
 	request("POST", ResolvePath, resolve, jsonType, `{"passed":true,`+input[1:], 400)
 	request("POST", LookupPath, read, jsonType, input, 404)
+	request("POST", ResolvePath, resolve, jsonType, input, 404)
+	observe := mint("observe", prClaims(e, "42"))
+	request("POST", ObservePath, resolve, jsonType, "{}", 403)
+	request("POST", ObservePath, mint("observe", nil), jsonType, "{}", 403)
+	request("POST", ObservePath, observe, jsonType, `{"passed":true}`, 400)
+	request("POST", ObservePath, observe, jsonType, "null", 400)
+	request("POST", ObservePath, observe, jsonType, "{}", 204)
+	request("POST", ObservePath, observe, jsonType, "{}", 204)
+	request("POST", ResolvePath, observe, jsonType, input, 403)
 	// Without a full-only marker the historical run must not qualify.
 	route := jobsRoute(e)
 	marked := api[route]

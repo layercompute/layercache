@@ -111,11 +111,12 @@ testing. The HTTP request and response carry the JSON objects directly.
 
 | Method and path | OIDC audience suffix | Operation |
 | --- | --- | --- |
+| `POST /v1/attestations/observe` | `/attestations/v1/observe` | Record the signed PR job identity only |
 | `POST /v1/attestations/resolve` | `/attestations/v1/resolve` | Read or issue after checking GitHub |
 | `POST /v1/attestations/lookup` | `/attestations/v1/read` | Read existing evidence only |
 
 Use a fixed HTTPS origin without redirects, one `Authorization: Bearer <OIDC>`
-header, `Content-Type: application/json` and the flat expected object.
+header, `Content-Type: application/json` and the flat expected object for resolve and lookup.
 No request fields specify a result, signing key or URL. Only a 200 response
 with a verified DSSE envelope can support reuse. Responses set
 `Cache-Control: no-store`. Invalid inputs return 400, 405, 413 or 415.
@@ -133,6 +134,35 @@ The constructor checks the key pair, policy shape and required dependencies.
 The operator must independently approve the policy digest and step mapping.
 The example uses test digests and a disposable key. Never deploy either.
 
+## Bind the full PR job to the merge
+
+The aggregate `check` job on a full pull request sends exactly `{}` to
+`observe` with its own GitHub OIDC token. Its audience is
+`githubauth.ProjectAudience(project) + "/attestations/v1/observe"`. A 204
+with no body records only the identity. No verdict is accepted. Missing
+or rejected authorization returns 401 or 403, invalid JSON or fields return
+400 and a full observation store returns 503. Observation failure leaves
+the PR checks running normally and makes reuse unavailable.
+
+The [observation](../../internal/attest/observation.go) requires the approved
+repository name and ID, PR subject and event, `base_ref=main`,
+`ref=refs/pull/N/merge`, approved workflow at that ref, matching `sha` and
+`workflow_sha`, approved runner environment, run ID, attempt and
+`check_run_id`. These appear in GitHub's
+[discovery document](https://token.actions.githubusercontent.com/.well-known/openid-configuration).
+The [Actions job](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run)
+must report the exact `check_run_url` for that ID on the aggregate job.
+This ID is independent of the Fallow job ID in the planner request.
+
+Each registry retains up to 1,024 bindings in memory for two hours from
+token issuance. Duplicate observations do not renew them. No token goes
+into storage. Resolve and lookup require the same registry instance,
+including for stored hits. A restart, eviction, missing claim, missing URL
+or different PR number, merge, job or attempt requires fresh execution.
+The CLI alone cannot establish that the observation is still present.
+The synthetic issuer covers the protocol. Real runner claims and API
+responses remain unqualified.
+
 ## On-demand resolution
 
 The [in-process registry](../../internal/attest/registry.go) accepts
@@ -148,7 +178,7 @@ Configure the project on the server with its approved workflow path, runner
 environment, policy digest, allowed checks and required step counts. Use a
 dedicated server-held signing key and matching pinned public key, the GitHub
 Actions OIDC verifier and an authenticated GitHub transport with read access
-to Actions, contents and pull requests. The OIDC audience is
+to Actions, contents and pull requests. The planner OIDC audience is
 `githubauth.ProjectAudience(project) + "/attestations/v1/"` followed by
 `resolve` or `read`. Caller-provided GitHub origins, tokens for ordinary
 caches, PR OIDC tokens and developer claims cannot issue evidence.
@@ -160,7 +190,7 @@ caches, PR OIDC tokens and developer claims cannot issue evidence.
    cannot prove equivalence of mutable external tools or services.
 2. The server verifies main push OIDC, including repository ID, workflow
    and runner environment. It checks the main tree and base ancestry, one
-   associated merged same-repository PR targeting main, and the verified
+   associated merged same-repository PR targeting main, and the observed PR number and verified
    GitHub test merge with exact base and PR head parents and tree. The
    workflow bytes at the base and test merge must have the same digest.
 3. [GitHub evidence checks](../../internal/attest/github.go) require a

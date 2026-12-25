@@ -59,7 +59,12 @@ records the proposal; implementation and actual-device savings remain open.
   [toolchain identity](docs/ci-optimization/check-attestations.md#toolchain-identity)
   against GitHub trees and approved job labels. The PR #4801 fixture
   matches Relay's digest and rejects the missing full-run marker.
-  No routes or gates are enabled.
+  The offline [PR observation](internal/attest/observation.go) now binds
+  the full check job to its GitHub merge SHA, PR number and main target.
+  [Registry tests](internal/attest/registry_test.go) reject another PR on
+  the same head, missing job identity and expired bindings on stored hits.
+  Confirm the [observation contract](docs/ci-optimization/check-attestations.md#bind-the-full-pr-job-to-the-merge)
+  against real runner claims before adoption. No routes or gates are enabled.
   Verify the full-only marker, identical audit baseline, live auth and
   shadow timing with Relay CI before enabling reuse or claiming savings.
 

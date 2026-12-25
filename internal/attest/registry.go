@@ -39,8 +39,9 @@ type Registry struct {
 	Signer    ed25519.PrivateKey
 	PublicKey ed25519.PublicKey
 	// GitHub is a server-owned authenticated transport, never a request option.
-	GitHub http.RoundTripper
-	OIDC   *githubauth.OIDCVerifier
+	GitHub   http.RoundTripper
+	OIDC     *githubauth.OIDCVerifier
+	observed observations
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {

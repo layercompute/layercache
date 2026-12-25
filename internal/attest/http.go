@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	ObservePath = "/v1/attestations/observe"
 	ResolvePath = "/v1/attestations/resolve"
 	LookupPath  = "/v1/attestations/lookup"
 )
@@ -71,7 +72,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	path := req.URL.EscapedPath()
-	if (path != ResolvePath && path != LookupPath) || req.URL.RawQuery != "" {
+	if (path != ObservePath && path != ResolvePath && path != LookupPath) || req.URL.RawQuery != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -97,6 +98,20 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 		} else {
 			w.WriteHeader(http.StatusBadRequest)
+		}
+		return
+	}
+	if path == ObservePath {
+		if decode(data, &struct{}{}) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := h.registry.observe(req.Context(), token); errors.Is(err, errPlanner) {
+			w.WriteHeader(http.StatusForbidden)
+		} else if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		} else {
+			w.WriteHeader(http.StatusNoContent)
 		}
 		return
 	}
