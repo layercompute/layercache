@@ -1,4 +1,4 @@
-// Package githubapp verifies selected GitHub installations and obtains
+// Package githubapp verifies GitHub installations and obtains
 // short-lived read access to a single, already provisioned repository.
 package githubapp
 
@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -26,6 +27,7 @@ const api = "https://api.github.com"
 
 var (
 	ErrAccess      = errors.New("GitHub installation or permission unavailable")
+	ErrTokenScope  = fmt.Errorf("%w: unverified single-repository grant", ErrAccess)
 	ErrMoved       = errors.New("GitHub repository identity changed")
 	ErrUnavailable = errors.New("GitHub verification unavailable")
 	slugPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
@@ -172,11 +174,16 @@ func (a *App) Open(ctx context.Context, repo, id string, pinned *Binding) (*Sess
 		return nil, err
 	}
 	b := Binding{a.id, install.ID, install.Account.ID}
-	if install.ID <= 0 || install.AppID != a.id || install.AppSlug != a.slug || install.Selection != "selected" || string(install.Suspended) != "null" || !permissionsOK(install.Permissions) {
+	if install.ID <= 0 || install.AppID != a.id || install.AppSlug != a.slug || string(install.Suspended) != "null" || !permissionsOK(install.Permissions) {
 		return nil, ErrAccess
 	}
 	if b.AccountID <= 0 || (install.Account.Type != "Organization" && install.Account.Type != "User") || !strings.EqualFold(install.Account.Login, owner) || pinned != nil && b != *pinned {
 		return nil, ErrMoved
+	}
+	// Installation scope controls which repositories are eligible. Always
+	// request a narrower token for exactly the configured numeric repository.
+	if install.Selection != "selected" && install.Selection != "all" {
+		return nil, ErrAccess
 	}
 	body := map[string]any{"repository_ids": []int64{rid}, "permissions": map[string]string{"actions": "read", "contents": "read", "pull_requests": "read"}}
 	var result struct {
@@ -190,8 +197,11 @@ func (a *App) Open(ctx context.Context, repo, id string, pinned *Binding) (*Sess
 		return nil, err
 	}
 	now := time.Now()
-	if result.Token == "" || strings.ContainsAny(result.Token, " \r\n\t") || !result.Expires.After(now.Add(10*time.Second)) || result.Expires.After(now.Add(65*time.Minute)) || !permissionsOK(result.Permissions) || result.Selection != "selected" || len(result.Repositories) != 1 {
+	if result.Token == "" || strings.ContainsAny(result.Token, " \r\n\t") || !result.Expires.After(now.Add(10*time.Second)) || result.Expires.After(now.Add(65*time.Minute)) {
 		return nil, ErrAccess
+	}
+	if !permissionsOK(result.Permissions) || result.Selection != "selected" || len(result.Repositories) != 1 {
+		return nil, ErrTokenScope
 	}
 	selected := result.Repositories[0]
 	if selected.ID != rid || !strings.EqualFold(selected.Name, repo) || selected.Owner.ID != b.AccountID || !strings.EqualFold(selected.Owner.Login, owner) {

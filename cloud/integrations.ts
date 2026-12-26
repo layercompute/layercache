@@ -64,7 +64,7 @@ export function integrations(team: string, api: API): HTMLElement {
       install.href = data.installUrl;
       install.target = '_blank';
       install.rel = 'noopener noreferrer';
-      content.append(install, el('p', 'Choose “Only select repositories”. If a repository moved, ask your operator to verify the new owner before connecting. You need administrator access in both LayerCache and GitHub.', 'muted'));
+      content.append(install, el('p', 'We recommend “Only select repositories”. With “All repositories”, you still connect each project separately. LayerCache requests read-only access to one repository at a time. You need administrator access in both LayerCache and GitHub.', 'muted'));
     } else if (data.registrationOrganization) {
       const org = data.registrationOrganization;
       content.append(

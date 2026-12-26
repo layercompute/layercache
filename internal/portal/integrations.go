@@ -131,10 +131,12 @@ func (p *Portal) integrations(w http.ResponseWriter, r *http.Request, session Se
 	jsonResponse(w, 200, map[string]any{"installUrl": installURL, "registrationOrganization": org, "registrationLogin": org != "" && p.cfg.AppSetup.DashboardLogin && p.cfg.GitHubClientID == "", "projects": rows})
 }
 
-func appFailure(w http.ResponseWriter, err error) {
+func appFailure(w http.ResponseWriter, repository string, err error) {
 	switch {
 	case errors.Is(err, githubapp.ErrMoved):
 		jsonResponse(w, 409, map[string]string{"error": "Repository moved or installation changed. Ask the operator to reconcile the pinned identity."})
+	case errors.Is(err, githubapp.ErrTokenScope):
+		jsonResponse(w, 403, map[string]string{"error": "LayerCache could not verify read-only access limited to " + repository + ". In GitHub, check the App permissions and try “Only select repositories” with this repository selected."})
 	case errors.Is(err, githubapp.ErrAccess):
 		jsonResponse(w, 403, map[string]string{"error": "Check the selected repository, its current owner, App permissions and your GitHub admin role."})
 	default:
@@ -220,7 +222,7 @@ func (p *Portal) changeIntegration(w http.ResponseWriter, r *http.Request, sessi
 	}
 	if verify {
 		if p.repositoryMoved(c.RepositoryID) {
-			appFailure(w, githubapp.ErrMoved)
+			appFailure(w, c.Repository, githubapp.ErrMoved)
 			return
 		}
 		if p.app.Load() == nil {
@@ -229,11 +231,11 @@ func (p *Portal) changeIntegration(w http.ResponseWriter, r *http.Request, sessi
 		}
 		gh, err := p.app.Load().Open(ctx, c.Repository, c.RepositoryID, pin)
 		if err != nil {
-			appFailure(w, err)
+			appFailure(w, c.Repository, err)
 			return
 		}
 		if err = gh.VerifyAdmin(ctx, session.User.Login, session.User.ID); err != nil {
-			appFailure(w, err)
+			appFailure(w, c.Repository, err)
 			return
 		}
 		c.Binding = gh.Binding

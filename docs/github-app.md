@@ -107,11 +107,21 @@ App provider requires GitHub's standard authorization, token and API origins.
 
 ## Connect or disconnect a project
 
-Open **Install or configure on GitHub**. Pick the repository owner and
-**Only select repositories**. Return to the team page and select **Verify &
-connect** on the exact project. Repeat only for projects you intend to use.
+Open **Install or configure on GitHub**. Pick the repository owner. Prefer
+**Only select repositories** to limit the installation itself. An existing
+**All repositories** installation can also serve individual projects.
+Return to the team page and select **Verify & connect** for each intended
+project. Installation alone never connects a project or enables builds.
 A personal GitHub owner can install for a repository connected to a Team
 Cache. Personal Cache and Public Cache are outside this flow.
+
+LayerCache always requests a read-only token for one numeric repository ID.
+GitHub must confirm a selected grant for exactly that repository and owner.
+Missing scope information, extra repositories or an all-repositories token
+block access. If the grant cannot be verified, open the repository owner's
+**Settings → GitHub Apps**, configure the existing installation, select
+the intended repositories and retry **Verify & connect**.
+
 Two teams can connect the same repository independently. Each project has
 its own settings, grant revision and cache namespace.
 
@@ -119,8 +129,8 @@ The portal verifies the signed-in administrator's numeric GitHub ID and
 login against current repository admin permission. Password sessions remain
 restricted to that owner's configured imported projects, even when the
 same user has other teams via OAuth. Repository name, numeric repository
-and account IDs, installation and App must match. A selected installation
-with additional permissions, an all-repositories installation, redirects,
+and account IDs, installation and App must match. An installation
+with additional permissions, redirects,
 suspension or an inaccessible repository prevent new reads. Mark a known
 transfer with `"repositoryMoved": true` on its `operatorProjects` entry
 to block App access pending separate identity reconciliation. This leaves
