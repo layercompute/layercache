@@ -9,6 +9,50 @@ Start with deterministic typechecks, lint, unit tests and build outputs. Keep
 network tests, device assertions and checks against changing external state
 fresh until their complete inputs have a separate qualification.
 
+## Coordinate identical developer checks on one host
+
+The opt-in [local-turbo command](../../internal/cli/local_turbo.go) is
+for developers running the same deterministic task in trusted worktrees
+on Linux or macOS. Run this from each Git root with an already installed
+native Turbo 2.10.12 binary and the correct compatibility profile.
+
+```sh
+layercache local-turbo --turbo /absolute/path/to/turbo \
+  --project github.com/acme/widgets --compatibility linux-x64-node24 \
+  --trust-scope personal-local --wait 30s 'app#typecheck'
+```
+
+Use a plain task name in single-package repositories. The project must match
+the normalized GitHub origin. Compatibility and trust scope are required
+caller declarations. Give incompatible tools, environments or untrusted
+worktrees distinct scopes. Only run trusted offline tasks. The command
+disables remote caching, telemetry, update checks and version inference.
+Turbo 2.10.12 runs tasks without a daemon. The command cannot isolate
+arbitrary package scripts from the network.
+
+The CLI requires plain JSON in the root `package.json` and `turbo.json`.
+It rejects additional flags and inherited `TURBO_*` settings except the
+telemetry and update switches. A strict local dry plan must identify one
+executable, cacheable task with the requested ID, a native hash, no
+dependencies or companion tasks, no active passthrough values and no
+persistent or interactive mode. Each dry plan has a 30s timeout and
+64 MiB limit. Contended callers check the origin and plan again after
+acquiring the lock. A changed plan or wait timeout returns an error.
+The wait budget ranges from 1ms to 5m and defaults to 30s. Turbo then
+restores or executes in each checkout and its exit status is preserved.
+
+Both the locks and Turbo's native cache are private to the user under
+`layercache/local-turbo` in the OS user cache directory. Each project,
+origin, compatibility, trust scope and Turbo version has its own directory.
+This is a separate native cache outside the daemon's quota. No configuration
+is written. Existing `layercache run`, workflows and startup are unchanged.
+
+To exercise the [native regression test](../../internal/cli/local_turbo_test.go)
+with Node and npm already available, set `LAYERCACHE_TEST_TURBO` to the
+absolute native binary path for `go test -p 1 -count=1 ./internal/cli -run
+'^TestLocalTurbo'`. The fixture checks restored bytes, input and trust
+changes, task failures, disabled caching and a changed Git origin.
+
 ## Keep clocks and timing assertions deterministic
 
 A test that combines an old fixed fixture date with the real clock can pass

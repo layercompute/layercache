@@ -61,6 +61,7 @@ Usage:
   layercache vm-route issue [options]
   layercache attest key --expect FILE
   layercache attest verify --expect FILE --envelope FILE --public-key BASE64 [--max-age 24h]
+  layercache local-turbo --turbo PATH --project github.com/OWNER/REPO --compatibility ID --trust-scope ID [--wait DURATION] TASK
   layercache run [--sync-team] [--sync-timeout DURATION] [options] -- COMMAND [ARG...]
   layercache serve [options]
   layercache xcode run [options] -- xcodebuild [arguments]
@@ -130,6 +131,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runBuildx(ctx, args[1:], stdout, stderr)
 	case "attest":
 		return runAttest(args[1:], stdout, stderr)
+	case "local-turbo":
+		return runLocalTurbo(ctx, args[1:], stdout, stderr)
 	case "run":
 		return runCommand(ctx, args[1:], stdout, stderr)
 	case "report":

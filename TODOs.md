@@ -45,6 +45,11 @@ records the proposal; implementation and actual-device savings remain open.
   and worker outcomes. Confirm each live grant and a matching remote read
   before attributing any saved time to the connection.
 
+- [ ] **Avoid duplicate developer checks on a shared host.** LayerCache and
+  Relay tooling own the [opt-in command](internal/cli/local_turbo.go).
+  [Native tests](internal/cli/local_turbo_test.go) verified reuse. Measure
+  costly checks across worktrees before considering automatic use.
+
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
   Preserve explicit day and week links and incomplete-history notices.

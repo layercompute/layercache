@@ -121,6 +121,24 @@ func Discover(ctx context.Context, directory string) (Identity, error) {
 	return identity, nil
 }
 
+// RootOrigin reads just the GitHub identity of a workspace root. Native task
+// clients compute their own input hashes and need no status or history scan.
+func RootOrigin(ctx context.Context, directory string) (Identity, error) {
+	root, err := git(ctx, directory, "rev-parse", "--show-toplevel")
+	if err != nil || root != directory {
+		return Identity{}, ErrNoRepository
+	}
+	remote, err := git(ctx, directory, "remote", "get-url", "origin")
+	if err != nil {
+		return Identity{}, ErrNoRemote
+	}
+	id, repo, origin, err := normalizeRemote(remote)
+	if err != nil {
+		return Identity{}, ErrNoRemote
+	}
+	return Identity{Root: root, Project: id, ActionsRepository: repo, SourceRepository: origin}, nil
+}
+
 func normalizeRemote(raw string) (string, string, string, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "git@github.com:") {
