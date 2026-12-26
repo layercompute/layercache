@@ -65,15 +65,26 @@ func (f *FleetConfig) paired(team, project, repoID string) string {
 	return ""
 }
 
+// A verified connection can predate the operator pairing. Older rows may
+// already pin a Fleet project. Never silently transfer those to a different one.
+func (f *FleetConfig) forConnection(c connection) string {
+	paired := f.paired(c.Team, c.Project, c.RepositoryID)
+	if c.FleetProject != "" && c.FleetProject != paired {
+		return ""
+	}
+	return paired
+}
+
 func (p *Portal) fleetCurrent(ctx context.Context, claims access.Claims) bool {
 	app := p.app.Load()
 	if p.cfg.Fleet == nil || app == nil || claims.Fleet == nil {
 		return false
 	}
 	c, err := p.store.connection(ctx, claims.Project)
-	return err == nil && !p.repositoryMoved(c.RepositoryID) && c.AppID == app.ID() && c.Revision == claims.Fleet.Revision && c.FleetProject != "" && c.FleetProject == p.cfg.Fleet.paired(c.Team, c.Project, c.RepositoryID) &&
-		claims.Subject == "layerfleet:"+c.FleetProject && claims.RepositoryID == c.RepositoryID &&
-		(claims.Integration == "turbo" && c.Xcode || claims.Integration == "gradle" && c.Gradle)
+	paired := p.cfg.Fleet.forConnection(c)
+	return err == nil && !p.repositoryMoved(c.RepositoryID) && c.AppID == app.ID() && c.Revision == claims.Fleet.Revision && paired != "" &&
+		claims.Subject == "layerfleet:"+paired && claims.RepositoryID == c.RepositoryID &&
+		(claims.Integration == "turbo" || claims.Integration == "gradle")
 }
 
 type fleetRequest struct {
@@ -121,8 +132,8 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	c, err := p.store.connection(ctx, input.Project)
 	app := p.app.Load()
-	if err != nil || app == nil || p.repositoryMoved(c.RepositoryID) || input.FleetProject != c.FleetProject || input.FleetProject != f.paired(c.Team, c.Project, c.RepositoryID) || input.RepositoryID != c.RepositoryID ||
-		!strings.EqualFold(input.Repository, c.Repository) || input.Integration == "xcode" && !c.Xcode || input.Integration == "gradle" && !c.Gradle {
+	if err != nil || app == nil || p.repositoryMoved(c.RepositoryID) || input.FleetProject != f.forConnection(c) || input.RepositoryID != c.RepositoryID ||
+		!strings.EqualFold(input.Repository, c.Repository) {
 		w.WriteHeader(403)
 		return
 	}
@@ -143,7 +154,7 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 	if input.Mode == "write" {
 		caps = append(caps, access.CapabilityWrite)
 	}
-	claims := access.Claims{Subject: "layerfleet:" + c.FleetProject, RunID: input.Build, Project: c.Project, RepositoryID: c.RepositoryID, SourceCommit: input.Commit,
+	claims := access.Claims{Subject: "layerfleet:" + input.FleetProject, RunID: input.Build, Project: c.Project, RepositoryID: c.RepositoryID, SourceCommit: input.Commit,
 		Integration: input.Integration, Compatibility: input.Compatibility, Capabilities: caps, ExpiresAt: now.Add(15 * time.Minute), Fleet: &access.FleetScope{Revision: c.Revision}}
 	if input.Integration == "xcode" {
 		claims.Integration = "turbo"

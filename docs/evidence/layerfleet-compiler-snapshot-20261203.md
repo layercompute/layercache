@@ -787,3 +787,65 @@ The observed reduction was 32 min 20 s for the two successful gates.
 Local cache warmth, worker changes, compiler reuse, batched hashing and
 CocoaPods concurrency varied together. A single pair cannot establish
 the savings from any one change or predict a fresh worker's performance.
+
+## PostHog cross-check and R2 fallback, December 26
+
+The [control](https://us.posthog.com/project/771702/events/a2703074-2393-4990-a4f1-7f9639811845/2026-12-19T22%3A33%3A49.697000Z?event=layerfleet_backend_operation) and
+[candidate](https://us.posthog.com/project/771702/events/8fe6284f-a4ff-4bb3-9de3-7c7836c3ea66/2026-12-19T23%3A06%3A02.909000Z?event=layerfleet_backend_operation) worker
+events confirm the setup, CocoaPods, Release and fetch timings above.
+Their worker durations were 2,734.710 s and 734.685 s. Keep the CLI
+and lease timings for work outside the worker. Join by `properties.build_id`
+and filter `event = 'layerfleet_backend_operation'`. Use `worker_ios_build`
+once per build and inspect the two `layercache_compiler` events separately.
+
+Both control adapters reported a storage failure after 5,003 ms of startup.
+Both candidate adapters reported `used`. They reported zero action hits
+and zero CAS hits, with 27 and 587 action misses and 180 and 875 action
+writes. The 1,117 Release hits counted by Xcode cannot be attributed to
+LayerCache. The worker [reports adapter counters](https://github.com/layercompute/layerfleet/blob/2242ba464babdde855158e851819e91195c1920a/packages/worker/src/Builds.ts#L1125-L1133)
+without an invocation label. [Fleet #307](https://github.com/layercompute/layerfleet/pull/307)
+adds the action, SDK and numeric rejection counters from the pinned
+[adapter](https://github.com/layercompute/layercache/blob/v0.1.0-beta.13/internal/xcodecache/stats.go).
+The [owned store](https://github.com/layercompute/layerfleet/blob/2242ba464babdde855158e851819e91195c1920a/packages/worker/src/LayerCache.ts#L228-L255)
+is local to the Mac. The candidate had no remote snapshot. Xcode can
+satisfy an action before consulting this adapter. Both runs disabled DerivedData
+archives. The [Relay gate](https://github.com/relayphone/relay/blob/6018b8eb0916e405946a95dde2516276e9a87a61/.github/workflows/native-ios-gate.yml#L206)
+also explicitly disables dependency archives.
+
+From December 12 through December 26 at 19:50 UTC, 27 owned Mac
+`layercache_compiler` events reported `compiler_outcome = 'used'`.
+Ten reported no action requests. The other 17 had 7,639 misses in total
+and no hits. The old payload cannot distinguish absent keys from invalid
+results or graph rejections. These are invocation counts across projects.
+In the full 30-day window, six Xcode Cloud invocations reported 25,368
+adapter hits in total.
+
+Across Fleet, 11 distinct builds spent 1,323.1 s in restore operations
+that timed out at `r2_prepare`. Eight used NoMac, two Xcode Cloud and
+one an owned Mac. This includes earlier worker versions. The event
+population covers reported restores only. Reproduce in PostHog with UTC
+bounds and one event type to avoid double counting worker summaries.
+
+```sql
+SELECT properties.provider, count(), count(DISTINCT properties.build_id),
+       round(sum(properties.duration_ms) / 1000, 1)
+FROM events
+WHERE event = 'layerfleet_backend_operation'
+  AND properties.stage = 'layercache_derived_data_restore'
+  AND properties.restore_timed_out_at = 'r2_prepare'
+  AND timestamp >= toDateTime('2026-11-26 19:50:00')
+  AND timestamp < toDateTime('2026-12-26 19:50:00')
+GROUP BY 1
+```
+
+The [latest timeout](https://us.posthog.com/project/771702/events/4880f069-2024-4a6a-9d60-250fffdeaf9b/2026-12-26T17%3A13%3A12.184000Z?event=layerfleet_backend_operation)
+belonged to [a 568.320 s Xcode Cloud build](https://us.posthog.com/project/771702/events/8c220598-cc3c-4f0c-8837-187f370679d7/2026-12-26T17%3A20%3A09.586000Z?event=layerfleet_backend_operation).
+Its project is unconfirmed. LayerCache missed in 861 ms. R2 spent
+118,714 ms attempting an archive listed at 4,343,479,214 bytes. The
+restore decision took 121,831 ms and the worker's entire restore stage
+took 122,616 ms before a clean build. The policy reported insufficient
+evidence. The [preparation timer](https://github.com/layercompute/layerfleet/blob/2242ba464babdde855158e851819e91195c1920a/packages/worker/src/Caches.ts#L667-L702)
+covers fetching, extraction and manifest preparation. Archive size alone
+cannot establish transferred bytes or throughput. Record progress bytes
+and elapsed time by stage even when cancelled. Compare against a clean
+build on the same worker class and source before changing restore policy.

@@ -222,3 +222,18 @@ func oneOf(s string, values ...string) bool {
 	}
 	return false
 }
+
+// ReportingPeriod keeps the standalone inventory API's one-day default.
+// The project dashboard passes its selected period explicitly.
+func ReportingPeriod(id string) (time.Duration, bool) {
+	switch id {
+	case "", "24h":
+		return 24 * time.Hour, true
+	case "7d":
+		return 7 * 24 * time.Hour, true
+	case "30d":
+		return 30 * 24 * time.Hour, true
+	default:
+		return 0, false
+	}
+}

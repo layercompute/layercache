@@ -22,12 +22,20 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
-- [ ] **Pair Relay with LayerFleet for opt-in build caching.**
-  December 26, LayerCache and Fleet control plane owners. Production has
-  the verified Relay connection, with both build switches off. Check the
-  [pairing](internal/portal/fleet.go) on both sides, preserve the signer and
-  imports, coordinate the two-hour observation window, and verify default
-  denial before separately qualifying Xcode and Gradle. [Operator guide](docs/github-app.md#optional-layerfleet-build-access).
+- [ ] **Make verified, paired projects ready for LayerFleet automatically.**
+  December 26, LayerCache portal owner. Both control planes paired Relay.
+  The original rollout returned 401 for missing credentials and 403 for
+  both disabled caches. Retire the separate switches. Verify existing and
+  new connections, scoped grants, disconnect and fresh fallback. Coordinate
+  deployment with the [observation window](docs/ci-optimization/check-attestations.md).
+  Confirm both live grants and a matched build with the Relay owner.
+
+- [ ] **Show 30 days of project usage by default.** December 26, dashboard
+  owner. Use retained reports and execution inventory over the same period.
+  Preserve explicit day and week links and incomplete-history notices.
+  [Period tests](internal/portal/executions_test.go) passed for the default,
+  explicit periods and rejection beyond 30 days. Chromium, Firefox and WebKit
+  each passed all 35 project UI checks. Qualify the live dashboard.
 
 - [ ] **Allow existing GitHub installations covering all repositories.**
   December 26, LayerCache portal owner. [Verify the grant](internal/githubapp/app.go)
@@ -88,8 +96,8 @@ records the proposal; implementation and actual-device savings remain open.
   repository's read permissions on demand. Preserve Relay's existing
   project, signer and observation mode. [The immutable subject fix](https://github.com/layercompute/layercache/pull/149)
   shipped as `905619c` and the first full PR observation succeeded.
-  Require a matching live App-backed receipt before reuse. Enable Xcode
-  and Gradle separately per paired Fleet project only after verifying
+  Require a matching live App-backed receipt before reuse. Qualify Xcode
+  and Gradle on paired Fleet projects by verifying
   source, scoped access, immediate local disconnect and fresh fallback.
 
   December 26 local qualification. [Operator registration](internal/portal/registration.go)
@@ -101,7 +109,7 @@ records the proposal; implementation and actual-device savings remain open.
   passed. Follow the [rollout guide](docs/github-app.md) for the operator
   step. Live registration and Relay connection succeeded. A signed
   observation-only lookup and paired build timing remain outstanding.
-  Keep each build integration off until separately selected.
+  Apply the paired project policy above independently of check reuse.
 
   [PR #150 review](https://github.com/layercompute/layercache/pull/150)
   reproduced a second team's connection conflict and two direct download
@@ -890,6 +898,16 @@ records the proposal; implementation and actual-device savings remain open.
 
 - [ ] **Make LayerFleet cache reuse faster than a fresh Relay build.**
   Owner: LayerFleet build orchestration and LayerCache storage/measurement.
+  December 26 follow-up. Cut time lost to R2 restores and explain zero
+  compiler action hits. [PostHog evidence](docs/evidence/layerfleet-compiler-snapshot-20261203.md#posthog-cross-check-and-r2-fallback-december-26)
+  shows 11 preparation timeouts across Fleet and no adapter hits in the
+  Relay candidate. [Fleet #307](https://github.com/layercompute/layerfleet/pull/307)
+  retries stalled ranges within the existing restore budget. Its focused
+  tests passed, including digest verification after a partial range stalled.
+  Verify progress, stage times, missing keys and rejection counters on live
+  builds. Retain the same archive validation and clean fallback. Confirm
+  the full gate on matched workers before claiming time saved.
+
   December 19 follow-up with Relay CI. Reduce Release compilation and
   CocoaPods time in the native gate. Compare complete owned simulator
   runs from allocation through lease release with the same app inputs,

@@ -66,7 +66,7 @@ function snapshot(period:string){
  return data;
 }
 let appRegistered=false,appPending=false;
-const connection={project:'phone',repository:'example/phone-app',repositoryId:'123',pairedFleetProjectId:'mobile',revision:'',installationId:99,accountId:55,xcode:false,gradle:false};
+const connection={project:'phone',repository:'example/phone-app',repositoryId:'123',pairedFleetProjectId:'mobile',revision:'',installationId:99,accountId:55};
 const server=createServer(async(request,response)=>{
  const url=new URL(request.url!,origin||'http://fixture');if(request.method!=='GET')mutations.push({method:request.method!,path:url.pathname});
  if(url.pathname==='/'||/^\/(projects|teams)\//.test(url.pathname)||url.pathname==='/app.js'||url.pathname==='/style.css'){
@@ -97,7 +97,7 @@ const server=createServer(async(request,response)=>{
   assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');let raw='';for await(const chunk of request)raw+=chunk;
   const input=JSON.parse(raw);assert.equal(input.project,connection.project);assert.equal(input.revision,connection.revision);
   connection.revision=input.action==='disconnect'?'':String(mutations.length);
-  connection.xcode=input.xcode??false;connection.gradle=input.gradle??false;
+  assert.ok(['connect','verify','disconnect'].includes(input.action));
   json(response,undefined,204);return;
  }
  if(url.pathname==='/api/teams/engineering/usage'){json(response,{projectCount:2,allocatedCacheBytes:10*1024**3,allocationComplete:true});return;}
@@ -113,7 +113,7 @@ const server=createServer(async(request,response)=>{
   }
  }
  const match=/^\/api\/projects\/([^/]+)\/snapshot$/.exec(url.pathname);
- if(match){const period=url.searchParams.get('period')||'24h';snapshots.push({project:match[1]!,period,method:request.method!});if(hold){held.push({response,period});return;}json(response,snapshot(period));return;}
+ if(match){const period=url.searchParams.get('period')||'30d';snapshots.push({project:match[1]!,period,method:request.method!});if(hold){held.push({response,period});return;}json(response,snapshot(period));return;}
  json(response,{error:'Unexpected fixture request'},404);
 });
 await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address!=='string');origin=`http://127.0.0.1:${address.port}`;
@@ -147,6 +147,8 @@ try{
  });
  await check('entry opens its default project with cache metrics above setup and inventory',async()=>{
   await page.goto(origin);await summary().waitFor();await expect(metric('hit-rate')).toHaveText('70%');
+  await expect(page.getByLabel('Reporting period')).toHaveValue('30d');
+  assert.equal(snapshots.at(-1)?.period,'30d');
   assert.equal(new URL(page.url()).pathname,'/projects/phone/overview');
   assert.equal(await page.locator('main h1').innerText(),'Phone App');
   for(const key of ['storage','hit-rate','time-saved','runs'])assert.equal(await summary().locator(`[data-metric="${key}"]`).count(),1);
@@ -310,7 +312,7 @@ try{
   largeInfrastructure=true;await navigate('Infrastructure');await page.locator('.page-content:not([aria-busy="true"])').waitFor();
   assert.equal(await page.locator('.infra-run').count(),45);await page.evaluate(()=>scrollTo(0,0));
   const longHeight=await page.locator('.page-content').evaluate(node=>node.getBoundingClientRect().height),before=snapshots.length;
-  await page.getByLabel('Reporting period').selectOption('24h');await page.locator('.page-content:not([aria-busy="true"])').waitFor();
+  await page.getByLabel('Reporting period').selectOption('24h');assert.equal(new URL(page.url()).searchParams.get('period'),'24h');await page.locator('.page-content:not([aria-busy="true"])').waitFor();
   assert.equal(await page.locator('.infra-run').count(),2);assert.equal(snapshots.length,before+1);
   const shortHeight=await page.locator('.page-content').evaluate(node=>node.getBoundingClientRect().height);
   assert.ok(shortHeight<longHeight-500,'A shorter report retained the previous full content height');
@@ -380,7 +382,7 @@ try{
   assert.equal(new URL(page.url()).pathname,'/teams/engineering/settings');
   appRegistered=false;
  });
- await check('operator registration and independent project build controls',async()=>{
+ await check('operator registration and automatic paired build access',async()=>{
   await page.goto(origin+'/teams/engineering/settings');
   await expect(page.getByRole('button',{name:'Register on GitHub'})).toBeVisible();
   await expect(page.locator('.connections')).toContainText('Any account');
@@ -391,16 +393,14 @@ try{
   await expect(page.locator('.connections')).toContainText('With “All repositories”, you still connect each project separately.');
   await expect(page.locator('.connections')).toContainText('read-only access to one repository at a time');
   await page.getByRole('button',{name:'Verify & connect'}).click();
-  const xcode=page.getByRole('button',{name:'Xcode cache for example/phone-app'});
-  const gradle=page.getByRole('button',{name:'Gradle cache for example/phone-app'});
-  await expect(xcode).toHaveAttribute('aria-pressed','false');await xcode.click();
-  await expect(xcode).toHaveAttribute('aria-pressed','true');await expect(gradle).toHaveAttribute('aria-pressed','false');
-  await gradle.click();await expect(gradle).toHaveAttribute('aria-pressed','true');await expect(xcode).toHaveAttribute('aria-pressed','true');
+  const builds=page.locator('.connection-builds');
+  await expect(builds).toContainText('LayerFleet · mobile · Xcode and Gradle available for eligible builds');
+  await expect(page.locator('.connections [aria-pressed]')).toHaveCount(0);
   const before=page.viewportSize()!;await page.setViewportSize({width:375,height:812});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Settings overflow at phone width');
   await page.screenshot({path:path.join(output,'connections.png'),fullPage:true});await page.setViewportSize(before);
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Disconnect',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Verify & connect'})).toBeVisible();await expect(xcode).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Verify & connect'})).toBeVisible();await expect(builds).toHaveCount(0);
  });
  await check('explicit project deep links win over the default project',async()=>{
   await page.goto(origin+'/projects/library/overview');await summary().waitFor();assert.equal(await page.locator('main h1').innerText(),'Library');
