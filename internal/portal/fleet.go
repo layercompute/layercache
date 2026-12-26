@@ -15,8 +15,8 @@ import (
 	"github.com/layercache/layercache/internal/githubapp"
 )
 
-// Pairings are a control-plane allowlist. Dashboard admins may opt a paired
-// project in or out, but cannot redirect a build to another tenant.
+// Pairings are a control-plane allowlist. A verified connection can use
+// its paired project but cannot redirect a build to another tenant.
 type FleetConfig struct {
 	CredentialSHA256 string      `json:"credentialSha256"`
 	Pairings         []FleetPair `json:"pairings"`
@@ -108,6 +108,17 @@ func (in fleetRequest) valid() bool {
 }
 
 func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	sample := grantSample{integration: "-", mode: "-"}
+	report := func(status int, result string) {
+		sample.status, sample.result, sample.elapsed = status, result, time.Since(start)
+		p.grantLog.report(sample)
+	}
+	reject := func(status int, result string) {
+		w.WriteHeader(status)
+		report(status, result)
+	}
+
 	// Authenticate before parsing the project or contacting GitHub.
 	ctl := http.NewResponseController(w)
 	_ = ctl.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -118,14 +129,15 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256([]byte(auth))
 	f := p.cfg.Fleet
 	if !ok || len(r.Header.Values("Authorization")) != 1 || len(auth) < 32 || len(auth) > 256 || strings.ContainsAny(auth, " \t\r\n") || subtle.ConstantTimeCompare([]byte(hex.EncodeToString(digest[:])), []byte(f.CredentialSHA256)) != 1 {
-		w.WriteHeader(401)
+		reject(401, "service_auth")
 		return
 	}
 	var input fleetRequest
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || readJSON(w, r, &input) != nil || !input.valid() {
-		w.WriteHeader(400)
+		reject(400, "request")
 		return
 	}
+	sample.integration, sample.mode = input.Integration, input.Mode
 	_ = ctl.SetReadDeadline(time.Time{})
 	w.Header().Del("Connection")
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -134,18 +146,24 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 	app := p.app.Load()
 	if err != nil || app == nil || p.repositoryMoved(c.RepositoryID) || input.FleetProject != f.forConnection(c) || input.RepositoryID != c.RepositoryID ||
 		!strings.EqualFold(input.Repository, c.Repository) {
-		w.WriteHeader(403)
+		reject(403, "pairing")
 		return
 	}
+	phase := "installation"
+	began := time.Now()
 	gh, err := app.Open(ctx, c.Repository, c.RepositoryID, &c.Binding)
+	sample.installation = time.Since(began)
 	if err == nil {
+		phase = "commit"
+		began = time.Now()
 		err = gh.VerifyCommit(ctx, input.Commit, input.Tree)
+		sample.commit = time.Since(began)
 	}
 	if err != nil {
 		if errors.Is(err, githubapp.ErrUnavailable) {
-			w.WriteHeader(503)
+			reject(503, phase)
 		} else {
-			w.WriteHeader(403)
+			reject(403, phase)
 		}
 		return
 	}
@@ -160,22 +178,22 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 		claims.Integration = "turbo"
 		claims.Fleet.NativeKey, err = access.SnapshotNativeKey(c.Project, input.Compatibility, input.Key)
 		if err != nil {
-			w.WriteHeader(400)
+			reject(400, "native_key")
 			return
 		}
 	}
 	var secret string
 	if err = p.store.db.QueryRowContext(ctx, "SELECT secret FROM lc_portal_projects WHERE id=$1 AND team_id=$2 AND repository_id=$3", c.Project, c.Team, c.RepositoryID).Scan(&secret); err != nil {
-		w.WriteHeader(503)
+		reject(503, "project")
 		return
 	}
 	if !p.fleetCurrent(ctx, claims) {
-		w.WriteHeader(403)
+		reject(403, "connection_changed")
 		return
 	}
 	token, err := access.MintCapabilityToken(secret, claims, now)
 	if err != nil {
-		w.WriteHeader(503)
+		reject(503, "mint")
 		return
 	}
 	result := map[string]any{"version": 1, "project": c.Project, "integration": input.Integration, "compatibility": input.Compatibility, "mode": input.Mode, "token": token, "expiresAt": claims.ExpiresAt, "endpoint": p.cfg.Origin}
@@ -183,4 +201,5 @@ func (p *Portal) fleetGrant(w http.ResponseWriter, r *http.Request) {
 		result["nativeKey"] = claims.Fleet.NativeKey
 	}
 	jsonResponse(w, 200, result)
+	report(200, "issued")
 }

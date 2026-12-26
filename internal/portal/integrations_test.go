@@ -230,6 +230,8 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 		Token, NativeKey, Endpoint string
 		ExpiresAt                  time.Time
 	}
+	samples := make(chan grantSample, 1)
+	q.p.grantLog.out = samples
 	issue := func(in fleetRequest, secret string, want int) grant {
 		t.Helper()
 		data, _ := json.Marshal(in)
@@ -237,7 +239,36 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 		if w.Code != want {
 			t.Fatalf("grant got %d want %d", w.Code, want)
 		}
+		var sample grantSample
+		select {
+		case sample = <-samples:
+		default:
+			t.Fatal("missing portal grant diagnostic")
+		}
+		if sample.status != want || sample.elapsed < sample.installation+sample.commit {
+			t.Fatal("incorrect grant status or duration")
+		}
+		if want == 401 || want == 400 {
+			if sample.integration != "-" || sample.mode != "-" {
+				t.Fatal("unvalidated request fields reached diagnostics")
+			}
+		} else if sample.integration != in.Integration || sample.mode != in.Mode {
+			t.Fatal("wrong validated integration or mode")
+		}
+		expected := map[int]string{401: "service_auth", 400: "request", 403: "pairing", 503: "installation", 200: "issued"}[want]
+		if want == 403 && in.Tree != x.Tree {
+			expected = "commit"
+		}
+		if want == 403 && api.failure == "uninstalled" {
+			expected = "installation"
+		}
+		if sample.result != expected {
+			t.Fatalf("grant result %q, want %q", sample.result, expected)
+		}
 		if want != 200 {
+			if w.Body.Len() != 0 {
+				t.Fatal("diagnostic exposed in response")
+			}
 			return grant{}
 		}
 		result := decodeQA[grant](t, w)
@@ -370,5 +401,35 @@ func TestAppConnectionsAreIndependentAcrossTeams(t *testing.T) {
 	requireStatus(t, q.request("POST", "/api/teams/"+first.Team+"/integrations", body, alice, nil), 204)
 	if c, err := q.p.store.connection(t.Context(), second.Project); err != nil || c != second {
 		t.Fatal("disconnect changed the other team")
+	}
+}
+
+func TestGrantDiagnosticsBounded(t *testing.T) {
+	out := make(chan grantSample, 2*grantSampleLimit)
+	d := grantDiagnostics{out: out}
+	for range 2 * grantSampleLimit {
+		d.report(grantSample{status: 401})
+		d.report(grantSample{status: 200})
+	}
+	if len(out) != grantSampleLimit+1 {
+		t.Fatalf("got %d samples", len(out))
+	}
+	d.until = time.Time{}
+	d.report(grantSample{status: 401})
+	d.report(grantSample{status: 200})
+	if len(out) != grantSampleLimit+3 {
+		t.Fatal("sampling window did not reset")
+	}
+
+	d.out = make(chan grantSample)
+	done := make(chan struct{})
+	go func() {
+		d.report(grantSample{status: 200})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("blocked log sink delayed a grant")
 	}
 }

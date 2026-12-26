@@ -70,6 +70,7 @@ type Config struct {
 	RegistryPassword        string
 }
 type Portal struct {
+	grantLog         grantDiagnostics
 	appLogin         atomic.Pointer[dashboardOAuth]
 	appReaderProject string
 	app              atomic.Pointer[githubapp.App]
