@@ -178,6 +178,25 @@ publication to trusted builds and fall back to a normal build on denial or
 timeout. The grant endpoint checks the active connection, pairing, GitHub commit
 and tree. It cannot verify the worker's local checkout or lease.
 
+Operators can inspect `layerfleet_grant` in the portal log. Each sample
+shows the response status, decision, total elapsed milliseconds and time
+spent opening the GitHub App installation and verifying the commit.
+Integration and mode appear only after authentication and request validation.
+The log excludes credentials, repository names, build IDs, keys and Git
+coordinates. A zero timing can mean a skipped phase or less than 1 ms.
+
+- `service_auth` and `request` stop before project lookup.
+- `pairing` covers the connection and repository checks. `installation`
+  and `commit` distinguish the two GitHub checks.
+- `native_key`, `project`, `connection_changed` and `mint` identify failures
+  while producing the scoped grant.
+- `issued` means the portal minted the grant. Confirm consumption and
+  publication independently using Fleet and the project store.
+
+The portal samples up to 64 authenticated requests and one authentication
+failure per minute. A full background queue drops samples. Absence of a
+line cannot prove Fleet skipped the request.
+
 Fleet calls `POST /v1/layerfleet/grants` with its service Bearer and JSON
 fields `project`, `fleetProjectId`, `repositoryId`, `repository`, `commit`,
 `tree`, `buildId`, `integration`, `compatibility` and `mode` (`read` or

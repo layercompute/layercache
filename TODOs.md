@@ -28,14 +28,27 @@ records the proposal; implementation and actual-device savings remain open.
   both disabled caches. Retire the separate switches. Verify existing and
   new connections, scoped grants, disconnect and fresh fallback. Coordinate
   deployment with the [observation window](docs/ci-optimization/check-attestations.md).
-  Confirm both live grants and a matched build with the Relay owner.
+  [#153](https://github.com/layercompute/layercache/pull/153) shipped at
+  21:28 UTC. The existing connection passed the paired projection and
+  cross-repository denial tests on the deployed source. Both builds on
+  Relay commit `74f1930` succeeded. The [Android worker](https://us.posthog.com/project/771702/events/8e85fbd5-8b91-4fa2-a1b9-d6a64307577d/2026-12-26T22%3A05%3A27.925000Z?event=layerfleet_backend_operation)
+  took 949.454 s. The [iOS worker](https://us.posthog.com/project/771702/events/ca9d98c1-52ef-4195-9b8f-2031e341abad/2026-12-26T22%3A07%3A21.815000Z?event=layerfleet_backend_operation)
+  took 539.753 s and reported LayerCache unavailable. Only packing was
+  confirmed. No new Relay project entries appeared from 21:48 to 22:08 UTC.
+  LayerCache owns [grant diagnostics](internal/portal/fleet_log.go).
+  [Grant tests](internal/portal/integrations_test.go) cover both installation
+  selections, rejection categories and a full queue. Fleet owns source admission
+  and worker outcomes. Confirm each live grant and a matching remote read
+  before attributing any saved time to the connection.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
   Preserve explicit day and week links and incomplete-history notices.
   [Period tests](internal/portal/executions_test.go) passed for the default,
   explicit periods and rejection beyond 30 days. Chromium, Firefox and WebKit
-  each passed all 35 project UI checks. Qualify the live dashboard.
+  each passed all 35 project UI checks. Both production assets matched
+  [the deployed client](https://github.com/layercompute/layercache/commit/c9a521da3eab13ff1cdd452f8a1df9f4e84cccab).
+  Qualify the signed-in dashboard.
 
 - [ ] **Allow existing GitHub installations covering all repositories.**
   December 26, LayerCache portal owner. [Verify the grant](internal/githubapp/app.go)
@@ -174,8 +187,10 @@ records the proposal; implementation and actual-device savings remain open.
   sample outcomes and phase durations in [#154](https://github.com/layercompute/layercache/pull/154).
   [Concurrent and staggered tests](internal/attest/batch_test.go) and
   [blocked writer coverage](internal/attest/http_test.go) passed with the
-  race detector. No request timing survived for the two
-  misses. Deploy and classify the next live misses while keeping public
+  race detector. [The deployed image](https://github.com/layercompute/layercache/commit/8c6a130bfd0de584b237105fde373ef1d9439fad)
+  passed the offline fixture and went live at 22:17 UTC with both retained
+  receipts intact. No request timing survived for the original two
+  misses. Classify the next live misses while keeping public
   responses empty and fresh execution intact.
 
 - [ ] **Repair native cache preparation and measure complete operations.**
