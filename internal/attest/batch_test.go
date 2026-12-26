@@ -22,8 +22,10 @@ import (
 
 type countedGitHub struct {
 	fakeGitHub
-	reads    atomic.Int32
-	sessions atomic.Int32
+	reads     atomic.Int32
+	sessions  atomic.Int32
+	active    atomic.Int32
+	overLimit atomic.Bool
 }
 
 func (api *countedGitHub) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
@@ -32,6 +34,11 @@ func (api *countedGitHub) BeginEvidence(context.Context) (http.RoundTripper, fun
 }
 
 func (api *countedGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
+	n := api.active.Add(1)
+	defer api.active.Add(-1)
+	if n > 6 {
+		api.overLimit.Store(true)
+	}
 	api.reads.Add(1)
 	time.Sleep(time.Millisecond) // virtual time lets all requests overlap
 	return api.fakeGitHub.RoundTrip(req)
@@ -100,6 +107,7 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, p
 		api.fakeGitHub[jobsPath] = string(marshal(t, page))
 		api.reads.Store(0)
 		api.sessions.Store(0)
+		started := time.Now()
 		done := make(chan bool, len(checks))
 		for _, check := range checks {
 			go func() {
@@ -111,6 +119,9 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, p
 			if !<-done {
 				t.Error("one check affected a sibling verdict")
 			}
+		}
+		if elapsed := time.Since(started); elapsed != 3*time.Millisecond {
+			t.Fatalf("ten reads took %v, want two inventory waves and final history read in 3ms", elapsed)
 		}
 		if api.sessions.Load() != 1 {
 			t.Fatal("sibling checks did not share one installation session")
@@ -136,6 +147,9 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, p
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if api.overLimit.Load() {
+		t.Fatal("distinct planners exceeded the shared six-read limit")
 	}
 	if api.sessions.Load() != 2 {
 		t.Fatal("distinct planners shared one installation session")
@@ -219,6 +233,13 @@ func TestResolveConcurrentStoreAndStaggeredEvidence(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
+	// The response can now precede the worker's deadline diagnostic.
+	for range cap(h.inflight) {
+		h.inflight <- struct{}{}
+	}
+	for range cap(h.inflight) {
+		<-h.inflight
+	}
 	r.diagnostics.writer.Wait()
 	if w.Code != 404 || w.Body.Len() != 0 || !strings.Contains(logs.String(), `check="fallow" result=github_read deadline=true`) {
 		t.Fatal("slow evidence must miss with an operator-only deadline reason")
@@ -237,5 +258,76 @@ func TestResolveConcurrentStoreAndStaggeredEvidence(t *testing.T) {
 		if _, err := r.Lookup(ctx, read, check, MaxAge); err != nil {
 			t.Errorf("%s receipt not readable: %v", check.Check, err)
 		}
+	}
+}
+
+// Simulate an upstream call or file sync that ignores cancellation.
+type stalledSession struct {
+	fakeGitHub
+	started chan time.Time
+	release chan struct{}
+}
+
+func (s stalledSession) BeginEvidence(ctx context.Context) (http.RoundTripper, func(context.Context) bool, error) {
+	deadline, _ := ctx.Deadline()
+	s.started <- deadline
+	<-s.release
+	return s.fakeGitHub, func(context.Context) bool { return true }, nil
+}
+
+func TestResolverStopsWaitingButKeepsAdmissionUntilWorkerExits(t *testing.T) {
+	e := example()
+	store, err := artifact.Open(t.Context(), t.TempDir(), 16<<20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := stalledSession{githubFixture(e, time.Now().Add(-time.Minute), fixtureTools(), workflow), make(chan time.Time, 1), make(chan struct{})}
+	h := &handler{inflight: make(chan struct{}, 1), maxAge: MaxAge,
+		registry: Registry{Policy: testPolicy(e), Store: store, PublicKey: pub, Signer: priv, GitHub: api}}
+	mint := issuer(t, &h.registry)
+	if err := h.registry.observe(t.Context(), mint("observe", prClaims(e, "42"))); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, "POST", ResolvePath, bytes.NewReader(marshal(t, e)))
+	req.Header.Set("Authorization", "Bearer "+mint("resolve", nil))
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	done := make(chan struct{})
+	started := time.Now()
+	go func() {
+		h.ServeHTTP(resp, req)
+		close(done)
+	}()
+	defer func() {
+		close(api.release)
+		select {
+		case h.inflight <- struct{}{}:
+		case <-time.After(2 * time.Second):
+			t.Error("slot leaked")
+		}
+	}()
+	select {
+	case deadline := <-api.started:
+		if deadline.Before(started.Add(4*time.Second)) || deadline.After(time.Now().Add(4*time.Second)) {
+			t.Error("expected a four-second server budget")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("request did not reach provider")
+	}
+	cancel()
+	select {
+	case <-done:
+		if resp.Code != 404 || resp.Body.Len() != 0 || len(h.inflight) != 1 {
+			t.Fatal("expected opaque miss with blocked worker still counted")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("handler waited for stalled provider after cancellation")
 	}
 }

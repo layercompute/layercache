@@ -1,6 +1,7 @@
 package attest
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -89,8 +90,9 @@ type handler struct {
 func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// HTTP/1 can drain an unread body before flushing even a rejection.
 	// Close on early returns and bound the final body close as well.
+	started := time.Now()
 	controller := http.NewResponseController(w)
-	bounded := controller.SetReadDeadline(time.Now().Add(3*time.Second)) == nil
+	bounded := controller.SetReadDeadline(started.Add(3*time.Second)) == nil
 	closeUnread := req.ProtoMajor == 1 && req.ContentLength != 0 && w.Header().Get("Connection") == ""
 	if closeUnread {
 		w.Header().Set("Connection", "close")
@@ -117,9 +119,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	workerOwnsSlot := false
 	select {
 	case h.inflight <- struct{}{}:
-		defer func() { <-h.inflight }()
+		defer func() {
+			if !workerOwnsSlot {
+				<-h.inflight
+			}
+		}()
 	default:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -159,20 +166,46 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	var envelope []byte
-	if path == ResolvePath {
-		envelope, err = h.registry.Resolve(req.Context(), token, expected, h.maxAge)
-	} else {
-		envelope, err = h.registry.Lookup(req.Context(), token, expected, h.maxAge)
+	// Include body time in the budget. A shared flight, filesystem sync
+	// or database lock may outlive cancellation. Keep counting that work
+	// against admission until it exits, without retaining the HTTP writer.
+	ctx, cancel := context.WithDeadline(req.Context(), started.Add(resolutionBudget))
+	defer cancel()
+	type result struct {
+		envelope []byte
+		err      error
 	}
-	if errors.Is(err, errPlanner) {
+	done := make(chan result, 1)
+	workerOwnsSlot = true
+	go func() {
+		var res result
+		defer func() {
+			// net/http cannot recover a panic on a separate worker.
+			if recover() != nil {
+				res = result{err: artifact.ErrNotFound}
+			}
+			<-h.inflight
+			done <- res
+		}()
+		res.envelope, res.err = h.registry.resolve(ctx, token, expected, h.maxAge, path == ResolvePath)
+	}()
+	var res result
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+	}
+	if deadline, _ := ctx.Deadline(); ctx.Err() != nil || !time.Now().Before(deadline) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if errors.Is(res.err, errPlanner) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if err != nil {
+	if res.err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(envelope)
+	_, _ = w.Write(res.envelope)
 }
