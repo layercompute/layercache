@@ -247,6 +247,24 @@ The three-second context deadline covers OIDC, GitHub and storage. Up to
 three GitHub reads overlap per resolution. There are no retries. A production caller must
 also bound its own wait and fall back to fresh execution.
 
+For an opaque miss, operators can inspect `check_attestation_resolve` in
+the service log. The configured job name appears only after policy and
+planner verification. Each line gives a fixed result, whether the request
+deadline expired, and elapsed milliseconds for OIDC, evidence (including
+waiting on a shared GitHub read), receipt load, store and total resolution.
+Zero can mean a phase was skipped or took less than one millisecond.
+`issued` means a missing receipt was verified and stored. `hit` means the
+existing receipt passed fresh checks. Neither proves the caller skipped work.
+For example, `step` means a required step was missing, repeated the wrong
+number of times or unsuccessful. `github_read` means the server could not
+obtain complete GitHub evidence. The response stays empty on a miss.
+
+Each registry accepts at most 64 samples per one-minute window, once per
+job, result and deadline flag. A background writer holds at most 64 samples,
+including the current write. A full queue drops new samples. Resolution
+times exclude queue delay and output. These samples exclude request coordinates,
+credentials and upstream errors. Use the planner's decisions for counts.
+
 Configure the project on the server with its approved workflow path, runner
 environment, policy digest, allowed checks and required step counts. Use a
 dedicated server-held signing key and matching pinned public key, the GitHub

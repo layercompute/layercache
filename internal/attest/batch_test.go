@@ -1,9 +1,14 @@
 package attest
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -11,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/layercache/layercache/internal/artifact"
 	"github.com/layercache/layercache/internal/githubauth"
 )
 
@@ -33,17 +39,19 @@ func (api *countedGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestSiblingChecksShareOnlyInFlightRunEvidence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		e := example()
-		p := testPolicy(e)
-		for _, name := range []string{"unit", "unit-audio", "tooling", "desktop"} {
-			p.Labels[name] = []string{"linux-" + name}
-			p.Steps[name] = map[string]int{"Build": 1, "Proof": 1}
-		}
-		testSiblingChecks(t, e, p)
+		e, p, api, page, checks := siblingFixture(t)
+		testSiblingChecks(t, e, p, api, page, checks)
 	})
 }
 
-func testSiblingChecks(t *testing.T, e Expected, p Policy) {
+func siblingFixture(t *testing.T) (Expected, Policy, *countedGitHub, jobs, []Expected) {
+	t.Helper()
+	e := example()
+	p := testPolicy(e)
+	for _, name := range []string{"unit", "unit-audio", "tooling", "desktop"} {
+		p.Labels[name] = []string{"linux-" + name}
+		p.Steps[name] = map[string]int{"Build": 1, "Proof": 1}
+	}
 	api := &countedGitHub{fakeGitHub: githubFixture(e, time.Now().UTC().Add(-time.Minute), fixtureTools(), workflow)}
 	var page jobs
 	if err := json.Unmarshal([]byte(api.fakeGitHub[jobsPath]), &page); err != nil {
@@ -75,6 +83,10 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 		page.Jobs = append(page.Jobs, j)
 	}
 	page.Total = len(page.Jobs)
+	return e, p, api, page, checks
+}
+
+func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, page jobs, checks []Expected) {
 	r := &Registry{Policy: p, GitHub: api, reads: make(chan struct{}, 6)}
 	planner := githubauth.ActionsIdentity{Commit: mainSHA, RunID: "112233", CheckRunID: "445566"}
 	err := r.observed.record(binding{project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: p.Workflow,
@@ -139,4 +151,91 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 	checks[1].ToolchainSHA256 = hash(marshal(t, toolchain{Files: fixtureTools().Files, Labels: p.Labels["unit-audio"]}))
 	checks[2].CheckRunID = checks[0].CheckRunID
 	batch("tooling")
+}
+
+// A later batch cannot rely on the first batch's GitHub reads, even when
+// the earlier receipts are already in the store.
+type delayedEvidence struct{ fakeGitHub }
+
+func (a delayedEvidence) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.RequestURI(), historyPath) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
+	return a.fakeGitHub.RoundTrip(req)
+}
+
+func TestResolveConcurrentStoreAndStaggeredEvidence(t *testing.T) {
+	e, p, api, page, checks := siblingFixture(t)
+	api.fakeGitHub[jobsPath] = string(marshal(t, page))
+	ctx := t.Context()
+	store, err := artifact.Open(ctx, t.TempDir(), 16<<20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{
+		inflight: make(chan struct{}, 8), maxAge: MaxAge,
+		registry: Registry{Store: store, Policy: p, GitHub: api, Signer: priv, PublicKey: pub, reads: make(chan struct{}, 6)},
+	}
+	r := &h.registry
+	mint := issuer(t, r)
+	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
+		t.Fatal(err)
+	}
+	token := mint("resolve", nil)
+	batch := func(group []Expected) {
+		t.Helper()
+		done := make(chan error, len(group))
+		for _, check := range group {
+			go func() {
+				body, err := r.Resolve(ctx, token, check, MaxAge)
+				if err == nil {
+					_, err = Verify(body, pub, check, time.Now(), MaxAge)
+				}
+				done <- err
+			}()
+		}
+		for range group {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	batch(checks[:3])
+	r.GitHub = delayedEvidence{api.fakeGitHub}
+	var logs bytes.Buffer
+	r.diagnostics.writer.Wait()
+	r.diagnostics.logger = log.New(&logs, "", 0)
+	slow, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequestWithContext(slow, "POST", ResolvePath, bytes.NewReader(marshal(t, checks[3])))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	r.diagnostics.writer.Wait()
+	if w.Code != 404 || w.Body.Len() != 0 || !strings.Contains(logs.String(), `check="fallow" result=github_read deadline=true`) {
+		t.Fatal("slow evidence must miss with an operator-only deadline reason")
+	}
+	key, err := p.coordinate(checks[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.load(ctx, key); err != artifact.ErrNotFound {
+		t.Fatal("failed evidence wrote a receipt", err)
+	}
+	r.GitHub = api
+	batch(checks)
+	read := mint("read", nil)
+	for _, check := range checks {
+		if _, err := r.Lookup(ctx, read, check, MaxAge); err != nil {
+			t.Errorf("%s receipt not readable: %v", check.Check, err)
+		}
+	}
 }

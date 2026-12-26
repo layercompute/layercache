@@ -51,13 +51,13 @@ func (r *Registry) readGitHub(ctx context.Context, path string, raw bool) ([]byt
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	res, err := r.GitHub.RoundTrip(req)
 	if err != nil {
-		return nil, errors.New("GitHub attestation evidence unavailable")
+		return nil, errGitHubRead
 	}
 	defer res.Body.Close()
 	const limit = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if res.StatusCode != http.StatusOK || err != nil || len(body) > limit {
-		return nil, errors.New("incomplete GitHub attestation evidence")
+		return nil, errGitHubResponse
 	}
 	return body, nil
 }
@@ -176,7 +176,7 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 			return confirmedCheck{completed, run.current}, nil
 		}
 	}
-	return confirmedCheck{}, errors.New("missing or expired full PR job observation")
+	return confirmedCheck{}, errObservation
 }
 
 // The GitHub push token names the new main commit. Relay checks the event's
@@ -192,7 +192,7 @@ func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (
 	}); ok {
 		reader, live, err := provider.BeginEvidence(ctx)
 		if err != nil || reader == nil || live == nil {
-			return zero, errors.New("GitHub installation unavailable")
+			return zero, errInstallation
 		}
 		current = live
 		r = &Registry{Policy: r.Policy, GitHub: reader, reads: r.reads}
@@ -299,7 +299,7 @@ func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (
 func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) (time.Time, error) {
 	var zero time.Time
 	if page.Total != len(page.Jobs) || page.Total > 100 {
-		return zero, errors.New("incomplete PR job inventory")
+		return zero, errInventory
 	}
 	var completed time.Time
 	full := false
@@ -309,30 +309,30 @@ func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) 
 		}
 		if j.RunID.String() != e.RunID || j.Attempt.String() != e.RunAttempt || j.HeadSHA != head ||
 			j.Status != "completed" || j.Conclusion != "success" || j.CompletedAt.IsZero() || j.CompletedAt.After(time.Now()) {
-			return zero, errors.New("ineligible PR job")
+			return zero, errJob
 		}
 		if j.Name == "check" {
 			if full || !j.passed("Full PR "+e.MergeSHA, 1) {
-				return zero, errors.New("missing or ambiguous full PR marker")
+				return zero, errMarker
 			}
 			full = true
 		} else {
 			if !completed.IsZero() || j.ID.String() != e.CheckRunID {
-				return zero, errors.New("ambiguous test job")
+				return zero, errJobID
 			}
 			if !tc.matches(j.Labels, policy.Labels[e.Check], e.ToolchainSHA256) {
-				return zero, errors.New("job labels or toolchain digest mismatch")
+				return zero, errToolchain
 			}
 			for step, count := range policy.Steps[e.Check] {
 				if !j.passed(step, count) {
-					return zero, errors.New("missing required test step")
+					return zero, errStep
 				}
 			}
 			completed = j.CompletedAt
 		}
 	}
 	if !full || completed.IsZero() {
-		return zero, errors.New("required PR job missing")
+		return zero, errMissingJob
 	}
 	return completed, nil
 }

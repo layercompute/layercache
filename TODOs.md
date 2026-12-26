@@ -167,6 +167,17 @@ records the proposal; implementation and actual-device savings remain open.
   Require a matching live full PR and main run, a negative control and
   measured fresh outcomes per check before enabling reuse or claiming savings.
 
+- [ ] **Explain opaque misses without changing fresh CI fallback.**
+  December 26, LayerCache attestation owner. Relay [run 52000858690](https://github.com/relayphone/relay/actions/runs/52000858690)
+  had two matches and two unexplained misses. Deployment labels, step
+  counts and policy digest match Relay. [Operator logs](internal/attest/diagnostics.go)
+  sample outcomes and phase durations in [#154](https://github.com/layercompute/layercache/pull/154).
+  [Concurrent and staggered tests](internal/attest/batch_test.go) and
+  [blocked writer coverage](internal/attest/http_test.go) passed with the
+  race detector. No request timing survived for the two
+  misses. Deploy and classify the next live misses while keeping public
+  responses empty and fresh execution intact.
+
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the
   application CI owners. October 21 user outcome: prepare the cache, run the
