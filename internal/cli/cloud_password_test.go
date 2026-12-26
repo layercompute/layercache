@@ -4,7 +4,11 @@ package cli
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
@@ -52,6 +56,26 @@ func TestCloudPasswordConfigurationDoesNotRequireOAuthSecrets(t *testing.T) {
 	if loaded.PasswordAccountsFile != accounts || loaded.GitHubClientID != "" || loaded.GitHubClientSecret != "" {
 		t.Fatal("password-only mode invented OAuth credentials")
 	}
+	appKey := filepath.Join(root, "app.pem")
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(appKey, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(private)}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file.GitHubApp = &appKeyFile{ID: 1, Slug: "reader", PrivateKeyFile: appKey}
+	save()
+	if _, loaded, err = loadCloud(filename); err != nil || loaded.App == nil || loaded.App.ID() != 1 {
+		t.Fatal("protected App configuration rejected", err)
+	}
+	if err = os.Chmod(appKey, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = loadCloud(filename); err == nil {
+		t.Fatal("readable App key accepted")
+	}
+	file.GitHubApp = nil
 	file.GitHubClientID = "missing-secret"
 	save()
 	if _, _, err = loadCloud(filename); err == nil {

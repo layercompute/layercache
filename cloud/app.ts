@@ -1,3 +1,4 @@
+import {integrations} from './integrations.js';
 import {bytes, renderCost, renderScopes} from '../dashboard/cache-view.js';
 import {renderConnection, renderProjectPage} from './project-pages.js';
 import {el, panel} from './ui.js';
@@ -292,6 +293,7 @@ class Workspace {
       data.replaceChildren(el('p', `${result.projectCount} ${result.projectCount === 1 ? 'project' : 'projects'} · ${capacity}`, 'muted'), renderCost(result.cost, team.kind === 'personal' ? 'Personal account cost' : 'Team cost'), el('p', 'Allocated capacity is a configured limit. It does not measure current usage or billed storage.', 'coverage-note'));
     }).catch(error => {if (this.valid() && data.isConnected) data.replaceChildren(el('p', error instanceof Error ? error.message : 'Usage unavailable', 'error'), renderCost(undefined, team.kind === 'personal' ? 'Personal account cost' : 'Team cost'));});
     this.content.append(renderScopes());
+    if (team.kind === 'team' && team.role === 'admin') this.content.append(integrations(team.id, api));
     if (team.operatorManaged) {const access = panel('Operator-managed access'); access.append(el('p', 'Existing project identities and native membership authority remain in use. Dashboard membership does not grant cache access. Contact your operator to register projects or change native access.')); this.content.append(access); return;}
     if (!current.canManageGitHub) {this.content.append(panel('Project access', 'Project registration and membership changes require GitHub sign-in or help from your LayerCache operator.')); return;}
     if (team.role === 'admin') {

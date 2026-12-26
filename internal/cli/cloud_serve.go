@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/layercache/layercache/internal/config"
+	"github.com/layercache/layercache/internal/githubapp"
 	"github.com/layercache/layercache/internal/portal"
 	"github.com/layercache/layercache/internal/server"
 	"io"
@@ -20,7 +21,16 @@ import (
 	"time"
 )
 
+type appKeyFile struct {
+	ID             int64  `json:"id"`
+	Slug           string `json:"slug"`
+	PrivateKeyFile string `json:"privateKeyFile"`
+}
+
 type cloudFile struct {
+	AppSetup                *portal.AppSetup                 `json:"githubAppSetup,omitempty"`
+	GitHubApp               *appKeyFile                      `json:"githubApp,omitempty"`
+	Fleet                   *portal.FleetConfig              `json:"layerFleet,omitempty"`
 	CheckAttestations       *cloudAttestations               `json:"checkAttestations,omitempty"`
 	PasswordAccountsFile    string                           `json:"passwordAccountsFile,omitempty"`
 	DashboardCostsFile      string                           `json:"dashboardCostsFile,omitempty"`
@@ -48,6 +58,7 @@ type cloudFile struct {
 }
 
 type operatorProjectFile struct {
+	RepositoryMoved   bool        `json:"repositoryMoved,omitempty"`
 	ProjectConfigFile string      `json:"projectConfigFile"`
 	Name              string      `json:"name"`
 	RepositoryID      string      `json:"repositoryId"`
@@ -137,6 +148,22 @@ func loadCloud(path string) (cloudFile, portal.Config, error) {
 	}
 	cfg.GitHubAPIURL, cfg.GitHubAuthorizeURL, cfg.GitHubTokenURL = file.GitHubAPIURL, file.GitHubAuthorizeURL, file.GitHubTokenURL
 	cfg.Origin = file.Origin
+	if app := file.GitHubApp; app != nil {
+		if !filepath.IsAbs(app.PrivateKeyFile) {
+			return file, cfg, errors.New("absolute GitHub App key path required")
+		}
+		raw, err := readProtectedFileUpTo(app.PrivateKeyFile, 32<<10)
+		if err != nil {
+			return file, cfg, errors.New("cannot read protected GitHub App key")
+		}
+		cfg.App, err = githubapp.New(app.ID, app.Slug, raw, http.DefaultTransport)
+		clear(raw)
+		if err != nil {
+			return file, cfg, errors.New("invalid GitHub App configuration")
+		}
+	}
+	cfg.AppSetup = file.AppSetup
+	cfg.Fleet = file.Fleet
 	cfg.DataDir = file.DataDir
 	cfg.GitHubClientID = file.GitHubClientID
 	cfg.DashboardCostsFile = file.DashboardCostsFile
@@ -183,7 +210,7 @@ func loadCloud(path string) (cloudFile, portal.Config, error) {
 		if err != nil {
 			return file, cfg, errors.New("invalid operator project configuration")
 		}
-		cfg.OperatorProjects = append(cfg.OperatorProjects, portal.OperatorProject{Config: projectConfig, Name: project.Name, RepositoryID: project.RepositoryID, Owner: project.Owner, TeamID: project.TeamID, TeamName: project.TeamName, Alias: project.Alias})
+		cfg.OperatorProjects = append(cfg.OperatorProjects, portal.OperatorProject{RepositoryMoved: project.RepositoryMoved, Config: projectConfig, Name: project.Name, RepositoryID: project.RepositoryID, Owner: project.Owner, TeamID: project.TeamID, TeamName: project.TeamName, Alias: project.Alias})
 	}
 	if err := portal.ValidateStorageConfiguration(cfg); err != nil {
 		return file, cfg, err
@@ -212,7 +239,7 @@ func runServeCloud(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer gateway.Close()
 	if file.CheckAttestations != nil {
-		handler, store, err := file.CheckAttestations.open(ctx, cfg)
+		handler, store, err := file.CheckAttestations.open(ctx, cfg, gateway)
 		if err != nil {
 			return err
 		}

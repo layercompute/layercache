@@ -1,0 +1,172 @@
+package portal
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/layercache/layercache/internal/githubapp"
+)
+
+// AppSetup is operator configuration. A dashboard admin cannot select the
+// owner, the target organization, the redirect or the requested permissions.
+type AppSetup struct {
+	Organization   string `json:"organization"`
+	OrganizationID int64  `json:"organizationId"`
+	Operator       string `json:"operatorUserId"`
+	Team           string `json:"teamId"`
+}
+
+func (s AppSetup) valid(c Config) bool {
+	if c.App != nil || !strings.HasPrefix(c.Origin, "https://") || !loginPattern.MatchString(s.Organization) || s.OrganizationID <= 0 {
+		return false
+	}
+	for _, op := range c.OperatorProjects {
+		if op.TeamID == s.Team && op.Owner.ID == s.Operator {
+			return true
+		}
+	}
+	return false
+}
+
+func (s AppSetup) formURL() string {
+	return "https://github.com/organizations/" + s.Organization + "/settings/apps/new"
+}
+
+type appRegistration struct {
+	mu          sync.Mutex
+	state, csrf string
+	until       time.Time
+	transport   http.RoundTripper
+}
+
+func (p *Portal) setupOperator(session Session, team string) bool {
+	s := p.cfg.AppSetup
+	return s != nil && p.app.Load() == nil && s.Team == team && s.Operator == session.User.ID
+}
+
+func (p *Portal) registrationPurpose() string {
+	s := p.cfg.AppSetup
+	return fmt.Sprintf("%s/github-app/%s/%d", p.cfg.Origin, s.Organization, s.OrganizationID)
+}
+
+func (p *Portal) loadRegistration(ctx context.Context) error {
+	if p.cfg.AppSetup == nil {
+		return nil
+	}
+	var sealed string
+	err := p.store.db.QueryRowContext(ctx, "SELECT sealed FROM lc_portal_app WHERE id=1").Scan(&sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	value, err := p.unseal(sealed, p.registrationPurpose())
+	var key githubapp.Registration
+	if err != nil || json.Unmarshal([]byte(value), &key) != nil {
+		return errors.New("cannot open registered GitHub App")
+	}
+	app, err := githubapp.New(key.ID, key.Slug, []byte(key.PEM), p.registration.transport)
+	if err != nil {
+		return err
+	}
+	p.app.Store(app)
+	return nil
+}
+
+func (p *Portal) beginRegistration(w http.ResponseWriter, r *http.Request, session Session) {
+	if _, err := p.integrationAdmin(r, session); err != nil || !p.setupOperator(session, r.PathValue("team")) {
+		fail(w, ErrDenied)
+		return
+	}
+	s := p.cfg.AppSetup
+	a := &p.registration
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p.app.Load() != nil {
+		fail(w, ErrConflict)
+		return
+	}
+	a.state, a.csrf, a.until = randomID(""), session.CSRF, time.Now().Add(10*time.Minute)
+	jsonResponse(w, 200, map[string]any{
+		"action": s.formURL() + "?state=" + a.state,
+		"manifest": map[string]any{
+			"name": "LayerCache Build Reader", "url": p.cfg.Origin, "public": true,
+			"redirect_url":        p.cfg.Origin + "/auth/github-app/" + url.PathEscape(s.Team),
+			"default_permissions": map[string]string{"actions": "read", "contents": "read", "pull_requests": "read"},
+			"default_events":      []string{},
+		},
+	})
+}
+
+func (p *Portal) finishRegistration(w http.ResponseWriter, r *http.Request, session Session) {
+	s := p.cfg.AppSetup
+	if r.Method != "GET" || !p.setupOperator(session, r.PathValue("team")) {
+		fail(w, ErrDenied)
+		return
+	}
+	if _, err := p.integrationAdmin(r, session); err != nil {
+		fail(w, ErrDenied)
+		return
+	}
+	a := &p.registration
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	q := r.URL.Query()
+	if p.app.Load() != nil || len(q["state"]) != 1 || len(q["code"]) != 1 || a.state == "" || q.Get("state") != a.state || a.csrf != session.CSRF || !time.Now().Before(a.until) {
+		fail(w, ErrDenied)
+		return
+	}
+	a.state, a.csrf = "", ""
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	key, err := githubapp.Convert(ctx, a.transport, q.Get("code"), s.Organization, s.OrganizationID, p.cfg.Origin)
+	if err != nil {
+		http.Error(w, "GitHub App registration could not be verified. Check the organization before retrying.", 502)
+		return
+	}
+	app, err := githubapp.New(key.ID, key.Slug, []byte(key.PEM), a.transport)
+	if err != nil {
+		fail(w, ErrInvalid)
+		return
+	}
+	data, err := json.Marshal(key)
+	if err != nil {
+		fail(w, ErrInvalid)
+		return
+	}
+	sealed := p.seal(string(data), p.registrationPurpose())
+	tx, err := p.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	defer tx.Rollback()
+	role, err := teamRole(ctx, tx, s.Team, s.Operator)
+	if err != nil || role != "admin" {
+		fail(w, ErrDenied)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO lc_portal_app(id,sealed) VALUES(1,$1)", sealed); err != nil {
+		fail(w, ErrConflict)
+		return
+	}
+	if err = audit(ctx, tx, s.Team, s.Operator, "integration.register", key.Slug); err != nil {
+		fail(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		fail(w, err)
+		return
+	}
+	p.app.Store(app)
+	http.Redirect(w, r, "/teams/"+url.PathEscape(s.Team)+"/settings", http.StatusSeeOther)
+}

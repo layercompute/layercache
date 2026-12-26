@@ -16,13 +16,14 @@ import (
 // owner. Config is loaded only from a protected operator file. Dashboard
 // membership does not replace the cache's existing SQL membership authority.
 type OperatorProject struct {
-	Config       config.Config `json:"-"`
-	Name         string        `json:"name"`
-	RepositoryID string        `json:"repositoryId"`
-	Owner        User          `json:"owner"`
-	TeamID       string        `json:"teamId"`
-	TeamName     string        `json:"teamName"`
-	Alias        string        `json:"alias,omitempty"`
+	RepositoryMoved bool          `json:"repositoryMoved,omitempty"`
+	Config          config.Config `json:"-"`
+	Name            string        `json:"name"`
+	RepositoryID    string        `json:"repositoryId"`
+	Owner           User          `json:"owner"`
+	TeamID          string        `json:"teamId"`
+	TeamName        string        `json:"teamName"`
+	Alias           string        `json:"alias,omitempty"`
 }
 
 var operatorProjectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$`)

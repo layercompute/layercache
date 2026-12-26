@@ -42,10 +42,13 @@ public signup, email delivery and password-reset emails are not provided.
 Bounded login limits use the immediate peer address and ignore forwarded IP
 headers. Size a broader public rollout separately from this private mode.
 
-Password sessions can list, read and prune only the exact configured imported
+Password sessions can list, read, prune and configure integrations only for imported
 projects owned by that account, intersected with current membership. Membership
 in ordinary, Personal or another owner's projects does not extend password
-access. These sessions cannot manage GitHub repositories or team enrollment.
+access. They cannot change team enrollment or register repository projects.
+For a configured imported team, an administrator can manage [App connections
+and build reuse](github-app.md) within that same scope. Only the explicitly
+designated operator can start organization registration.
 Native CLI and CI access still use real GitHub credentials and the cache's
 current authority. In password-only mode, connect using an
 existing GitHub CLI sign-in:
@@ -132,7 +135,7 @@ GitHub Actions OIDC remains scoped to the repository configured for the project.
 
 Run one service instance behind HTTPS. The process holds exclusive project runtime locks; PostgreSQL support does not make this an active/active service. Existing operator-managed cache deployments can continue separately.
 
-Create a GitHub OAuth app with homepage `https://YOUR_HOST`, callback `https://YOUR_HOST/auth/callback`, and device flow enabled. The browser uses authorization code flow with state and S256 PKCE. It requests `read:user repo` to verify administrator permissions on private repositories. GitHub documents these flows in [Authorizing OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). A GitHub App with narrower installation permissions is future work.
+Create a GitHub OAuth app with homepage `https://YOUR_HOST`, callback `https://YOUR_HOST/auth/callback`, and device flow enabled. The browser uses authorization code flow with state and S256 PKCE. It requests `read:user repo` to verify administrator permissions on private repositories. GitHub documents these flows in [Authorizing OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). The [GitHub App](github-app.md) supplies separate, narrowly scoped evidence and build reads for explicitly connected projects.
 
 Use a dedicated physically bounded storage filesystem, following the existing [aggregate storage budget](aggregate-cache-budget.md). The mounted pool must contain `.layercache-pool` with `layercache-pool-v1`; its filesystem size cannot exceed `storagePool.maxBytes`. Put the service data directory inside that pool. Do not point a new service at an existing cache's data directory.
 

@@ -38,6 +38,35 @@ records the proposal; implementation and actual-device savings remain open.
   enabling routine use.
 
 - [ ] **Qualify test-result reuse before runner allocation.**
+  December 26, LayerCache portal and LayerFleet control plane. Let team
+  administrators connect individual existing projects through a selected
+  GitHub App installation. Verify the numeric identities and obtain one
+  repository's read permissions on demand. Preserve Relay's existing
+  project, signer and observation mode. [The immutable subject fix](https://github.com/layercompute/layercache/pull/149)
+  shipped as `905619c` and the first full PR observation succeeded.
+  Require a matching live App-backed receipt before reuse. Enable Xcode
+  and Gradle separately per paired Fleet project only after verifying
+  source, scoped access, immediate local disconnect and fresh fallback.
+
+  December 26 local qualification. [Operator registration](internal/portal/registration.go)
+  and [selected installation reads](internal/githubapp/app.go) passed the
+  [imported password and encrypted reload tests](internal/portal/registration_test.go).
+  [Fleet grants](internal/portal/fleet.go) passed [native round trips and
+  disconnect](internal/portal/integrations_test.go). The [settings fixture](qa/cloud/project-ux.ts)
+  passed 34 checks in each of Chromium, Firefox and WebKit. The full Go suite
+  passed. Follow the [rollout guide](docs/github-app.md) for the operator
+  step. Live App registration, a signed observation-only lookup and paired
+  build timing remain outstanding. Keep all project connections and build
+  opt-ins off until separately selected.
+
+  [PR #150 review](https://github.com/layercompute/layercache/pull/150)
+  reproduced a second team's connection conflict and two direct download
+  paths that could outlive a Fleet disconnect. [Independent project
+  connections](internal/portal/integrations_test.go) now pass on SQLite.
+  [Proxied Xcode reads](internal/server/direct_transfer_test.go) passed
+  against disposable PostgreSQL and MinIO with both direct modes enabled.
+  Ordinary clients retained direct descriptors and Turbo redirects.
+
   Owner: LayerCache CI integrations with adopting CI owners. A hosted pilot
   verified an exact remote result before scheduling Chromium and ran the same
   case inventory when the cache was unavailable. The

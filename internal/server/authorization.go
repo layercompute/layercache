@@ -63,6 +63,16 @@ func (server *Server) authenticateRequest(request *http.Request, integration str
 	}
 	claims, err := access.ParseCapabilityToken(server.config.LocalToken, token, now)
 	if err == nil && claims.Project == server.config.ProjectID {
+		if claims.Fleet != nil {
+			u := request.URL
+			method := request.Method
+			xcode := integration == "turbo" && claims.Integration == "turbo" && u.Path == "/v8/artifacts/"+claims.Fleet.NativeKey
+			gradle := integration == "gradle" && claims.Integration == "gradle" && gradleArtifactPath(u.Path)
+			if server.config.Role != "team" || server.fleetCurrent == nil || u.RawPath != "" || u.RawQuery != "" || (!xcode && !gradle) ||
+				(method != http.MethodGet && method != http.MethodPut && !(xcode && method == http.MethodHead)) {
+				return access.Claims{}, false
+			}
+		}
 		if claims.SnapshotScope != nil && !server.snapshotRequestAllowed(request, claims) {
 			return access.Claims{}, false
 		}

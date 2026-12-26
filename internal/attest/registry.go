@@ -113,10 +113,14 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	if !r.observed.hasAttempt(e, time.Now()) {
 		return nil, artifact.ErrNotFound
 	}
-	completed, err := r.confirmCheck(ctx, e, id)
+	check, err := r.confirmCheck(ctx, e, id)
 	if err != nil {
 		return nil, err
 	}
+	if check.current != nil && !check.current(ctx) {
+		return nil, artifact.ErrNotFound
+	}
+	completed := check.completed
 	data, err := r.load(ctx, key)
 	missing := errors.Is(err, artifact.ErrNotFound)
 	if missing && issue && len(r.Signer) == ed25519.PrivateKeySize {
@@ -139,6 +143,9 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if check.current != nil && !check.current(ctx) {
+		return nil, artifact.ErrNotFound
 	}
 	return data, nil
 }

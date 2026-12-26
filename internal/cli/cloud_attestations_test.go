@@ -45,7 +45,7 @@ func TestCloudCheckAttestations(t *testing.T) {
 	}
 	op := portal.OperatorProject{RepositoryID: "123", Config: config.Config{ProjectID: policy.Project, ActionsRepository: policy.Repository, ActionsDefaultRef: "refs/heads/main"}}
 	cfg := portal.Config{DataDir: dir, OperatorProjects: []portal.OperatorProject{op}}
-	h, store, err := f.open(t.Context(), cfg)
+	h, store, err := f.open(t.Context(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,20 @@ func TestCloudCheckAttestations(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+	appConfig := f
+	appConfig.GitHubReadTokenFile = ""
+	if _, _, err := appConfig.open(t.Context(), cfg, nil); err == nil {
+		t.Fatal("reader not configured")
+	}
+	cfg.AppSetup = &portal.AppSetup{Organization: "example", OrganizationID: 1, Operator: "1", Team: "example"}
+	_, appStore, err := appConfig.open(t.Context(), cfg, &portal.Portal{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = appStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AppSetup = nil
 	for _, change := range []func(*portal.OperatorProject){
 		func(o *portal.OperatorProject) { o.RepositoryID = "124" },
 		func(o *portal.OperatorProject) { o.Config.ProjectID = "unrelated" },
@@ -69,7 +83,7 @@ func TestCloudCheckAttestations(t *testing.T) {
 	} {
 		cfg.OperatorProjects[0] = op
 		change(&cfg.OperatorProjects[0])
-		if _, _, err := f.open(t.Context(), cfg); err == nil {
+		if _, _, err := f.open(t.Context(), cfg, nil); err == nil {
 			t.Fatal("operator mismatch accepted")
 		}
 	}
@@ -78,7 +92,7 @@ func TestCloudCheckAttestations(t *testing.T) {
 		if err := os.Chmod(path, 0644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := f.open(t.Context(), cfg); err == nil {
+		if _, _, err := f.open(t.Context(), cfg, nil); err == nil {
 			t.Fatal("insecure file accepted")
 		}
 		if err := os.Chmod(path, 0600); err != nil {
@@ -88,7 +102,7 @@ func TestCloudCheckAttestations(t *testing.T) {
 	if err := os.WriteFile(f.SignerSeedFile, make([]byte, 32), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.open(t.Context(), cfg); err == nil {
+	if _, _, err := f.open(t.Context(), cfg, nil); err == nil {
 		t.Fatal("wrong signer accepted")
 	}
 }

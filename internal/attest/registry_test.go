@@ -147,6 +147,12 @@ func testPolicy(e Expected) Policy {
 	}
 }
 
+type revokedReader struct{ fakeGitHub }
+
+func (r revokedReader) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
+	return r.fakeGitHub, func(context.Context) bool { return false }, nil
+}
+
 func TestRegistry(t *testing.T) {
 	ctx := t.Context()
 	e := example()
@@ -220,6 +226,14 @@ func TestRegistry(t *testing.T) {
 	}
 	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
 		t.Fatal(err)
+	}
+	r.GitHub = revokedReader{api}
+	if _, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil {
+		t.Fatal("issued receipt after disconnect")
+	}
+	r.GitHub = api
+	if _, err := r.Lookup(ctx, read, e, MaxAge); err == nil {
+		t.Fatal("persisted receipt after disconnect")
 	}
 	data, err := r.Resolve(ctx, resolve, e, MaxAge)
 	if err != nil {

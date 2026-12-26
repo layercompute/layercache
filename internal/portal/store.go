@@ -119,6 +119,8 @@ func OpenStore(ctx context.Context, postgresURL, filename string) (*Store, error
 		`CREATE INDEX IF NOT EXISTS lc_portal_sessions_user ON lc_portal_sessions(user_id)`,
 		`CREATE TABLE IF NOT EXISTS lc_portal_oauth (id TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires_at BIGINT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS lc_portal_audit (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS lc_portal_app (id INTEGER PRIMARY KEY CHECK(id=1), sealed TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS lc_portal_connections (project_id TEXT PRIMARY KEY REFERENCES lc_portal_projects(id), team_id TEXT NOT NULL REFERENCES lc_portal_teams(id), repository TEXT NOT NULL, repository_id TEXT NOT NULL, app_id BIGINT NOT NULL, installation_id BIGINT NOT NULL, account_id BIGINT NOT NULL, revision TEXT NOT NULL, fleet_project TEXT NOT NULL, xcode BOOLEAN NOT NULL, gradle BOOLEAN NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS lc_portal_operator_projects (project_id TEXT PRIMARY KEY REFERENCES lc_portal_projects(id), fingerprint TEXT NOT NULL)`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {

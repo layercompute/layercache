@@ -53,6 +53,7 @@ type Server struct {
 	verifyWarnings    verificationWarningLimiter
 	turboRedirects    *turboRedirectGuard
 	projectAuthority  ProjectAuthority
+	fleetCurrent      func(context.Context, access.Claims) bool
 	storagePool       StoragePoolConfig
 	config            config.Config
 	runtimeLock       *runtimeDirectoryLock
@@ -804,7 +805,10 @@ func turboRequestMetadata(request *http.Request) artifact.Metadata {
 
 func (server *Server) getTurbo(writer http.ResponseWriter, request *http.Request, key artifact.Key, head bool) {
 	startedAt := time.Now().UTC()
-	if server.hostsDirectTransfer() && server.cloudStore.DirectTransferPolicy().Read {
+	// A presigned URL could start a new download after a Fleet disconnect.
+	// Proxy Fleet reads so every download checks the live project grant.
+	claims, _ := access.ClaimsFromContext(request.Context())
+	if claims.Fleet == nil && server.hostsDirectTransfer() && server.cloudStore.DirectTransferPolicy().Read {
 		// The body differs between the descriptor and the proxied bytes. With
 		// direct read off, the response stays exactly today's.
 		writer.Header().Add("Vary", "Accept")

@@ -133,12 +133,18 @@ type jobs struct {
 // runEvidence is shared only while GitHub reads for this planner and exact
 // PR attempt are in progress. It contains no per-check verdict or receipt.
 type runEvidence struct {
+	current   func(context.Context) bool
 	page      jobs
 	head, ref string
 	tools     toolchain
 }
 
-func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githubauth.ActionsIdentity) (time.Time, error) {
+type confirmedCheck struct {
+	completed time.Time
+	current   func(context.Context) bool
+}
+
+func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githubauth.ActionsIdentity) (confirmedCheck, error) {
 	// All fields were validated before admission. Only the job name, job ID
 	// and label-dependent toolchain digest differ between sibling checks.
 	key := strings.Join([]string{
@@ -148,15 +154,15 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 	}, "\x00")
 	result, err, _ := r.runs.Do(key, func() (any, error) { return r.confirmRun(ctx, e, planner.Commit) })
 	if err != nil {
-		return time.Time{}, err
+		return confirmedCheck{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return time.Time{}, err
+		return confirmedCheck{}, err
 	}
 	run := result.(runEvidence)
 	completed, err := run.page.validate(e, run.head, r.Policy, run.tools)
 	if err != nil {
-		return time.Time{}, err
+		return confirmedCheck{}, err
 	}
 	// GitHub can report the same head for PRs targeting different branches.
 	// Match the unique full gate from the validated job inventory to its
@@ -167,10 +173,10 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 			run: e.RunID, attempt: e.RunAttempt, ref: run.ref,
 			merge: e.MergeSHA, checkURL: j.CheckURL,
 		}, time.Now()) {
-			return completed, nil
+			return confirmedCheck{completed, run.current}, nil
 		}
 	}
-	return time.Time{}, errors.New("missing or expired full PR job observation")
+	return confirmedCheck{}, errors.New("missing or expired full PR job observation")
 }
 
 // The GitHub push token names the new main commit. Relay checks the event's
@@ -178,6 +184,19 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 // commits, so the base must be an ancestor rather than the immediate parent.
 func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (runEvidence, error) {
 	var zero runEvidence
+	// One short-lived installation token per in-flight planner batch. Never
+	// copy the registry's locks or retain a token in the shared registry.
+	var current func(context.Context) bool
+	if provider, ok := r.GitHub.(interface {
+		BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error)
+	}); ok {
+		reader, live, err := provider.BeginEvidence(ctx)
+		if err != nil || reader == nil || live == nil {
+			return zero, errors.New("GitHub installation unavailable")
+		}
+		current = live
+		r = &Registry{Policy: r.Policy, GitHub: reader, reads: r.reads}
+	}
 	var main, merge commit
 	var prs []pull
 	var page jobs
@@ -274,7 +293,7 @@ func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (
 			return zero, errors.New("newer or concurrent workflow attempt")
 		}
 	}
-	return runEvidence{page: page, head: head, ref: ref, tools: tc}, nil
+	return runEvidence{current: current, page: page, head: head, ref: ref, tools: tc}, nil
 }
 
 func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) (time.Time, error) {
