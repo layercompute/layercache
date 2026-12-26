@@ -48,7 +48,7 @@ in ordinary, Personal or another owner's projects does not extend password
 access. They cannot change team enrollment or register repository projects.
 For a configured imported team, an administrator can manage [App connections
 and build reuse](github-app.md) within that same scope. Only the explicitly
-designated operator can start organization registration.
+designated operator can complete organization registration.
 Native CLI and CI access still use real GitHub credentials and the cache's
 current authority. In password-only mode, connect using an
 existing GitHub CLI sign-in:
@@ -67,7 +67,9 @@ credentials. GitHub device login needs a configured OAuth app.
 The [GitHub App dashboard option](github-app.md#operator-dashboard-sign-in)
 lets the configured owner sign in to their existing imported team through
 the same App that supplies check evidence. Enable it before App registration.
-Keep the password for initial setup and fallback. CLI device login is separate.
+Choose **Set up with GitHub** from the signed-out screen and authorize the
+App as the original GitHub owner. No password is required for setup or
+sign-in. Optional password access remains available. CLI device login is separate.
 
 OAuth remains available when its client ID and protected secret are configured
 together. Optional `registryUrl`, `registryUsername` and protected

@@ -11,7 +11,7 @@ export type Session = {
   teams: Team[] | null; projects: Project[] | null;
   invitations: {id: string; teamName: string; role: string}[] | null;
 };
-export type PublicConfig = {githubClientId: string; githubAppLogin?: boolean; passwordLogin: boolean};
+export type PublicConfig = {githubClientId: string; githubAppLogin?: boolean; githubAppSetup?: string; githubAppPending?: boolean; passwordLogin: boolean};
 export type Snapshot = {cache: Cache; scope?: Scope; cost?: CostReport; updatedAt: string; executions?: ExecutionInventory | null};
 export type TeamUsage = {cost?: CostReport; projectCount: number; allocatedCacheBytes: number | null; allocationComplete: boolean};
 export type ProjectPage = 'overview' | 'activity' | 'infrastructure' | 'storage' | 'settings';

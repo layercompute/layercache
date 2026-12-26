@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/layercache/layercache/internal/config"
+	"github.com/layercache/layercache/internal/portal"
 	"github.com/layercache/layercache/internal/server"
 )
 
@@ -107,5 +108,11 @@ func TestCloudPasswordConfigurationDoesNotRequireOAuthSecrets(t *testing.T) {
 	save()
 	if _, _, err = loadCloud(filename); err == nil {
 		t.Fatal("cloud accepted without any sign-in method")
+	}
+
+	file.AppSetup = &portal.AppSetup{DashboardLogin: true, Organization: "example", OrganizationID: 456, Team: "operator-example", Operator: "123"}
+	save()
+	if _, loaded, err = loadCloud(filename); err != nil || loaded.PasswordAccountsFile != "" || loaded.AppSetup == nil || !loaded.AppSetup.DashboardLogin {
+		t.Fatal("GitHub-first setup requires fallback credentials", err)
 	}
 }

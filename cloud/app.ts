@@ -1,4 +1,4 @@
-import {integrations} from './integrations.js';
+import {integrations, registerApp} from './integrations.js';
 import {bytes, renderCost, renderScopes} from '../dashboard/cache-view.js';
 import {renderConnection, renderProjectPage} from './project-pages.js';
 import {el, panel} from './ui.js';
@@ -31,8 +31,26 @@ function renderLogin(){
  void api<PublicConfig>('/api/public-config','GET',undefined,false).then(config=>{
   if(version!==generation||session)return;publicConfig=config;methods.replaceChildren();
   if(config.githubClientId || config.githubAppLogin){const link=el('a','Continue with GitHub','primary');link.href='/auth/github';methods.append(link,el('p',config.githubAppLogin?'Use the GitHub account linked to your existing operator team.':'Approved beta creators can create teams. Team administrators need GitHub repository administrator access to add projects. Invited teammates can join existing teams.','muted'));}
-  if(config.passwordLogin){let password:HTMLInputElement;const login=form('Email and password','Sign in',async f=>{try{await api('/auth/password','POST',{email:value(f,'email'),password:password.value},false);await refresh();}finally{password.value='';}});const email=appendField(login,'Email','email');email.type='email';email.autocomplete='username';email.maxLength=254;password=passwordField(login,'Password','password','current-password');login.append(el('p','Use the account provided by your LayerCache operator.','muted'));methods.append(login);}
-  if(!config.githubClientId&&!config.githubAppLogin&&!config.passwordLogin)methods.append(el('p','Sign-in is not configured. Contact your LayerCache operator.','error'));
+  if(config.githubAppSetup){
+   if(config.githubAppPending){
+    const resume=el('a','Finish GitHub sign-in','primary');
+    resume.href='/auth/github';
+    methods.append(resume,el('p','Authorize the App with your original GitHub account within ten minutes of creating it.','muted'));
+   }else{
+    methods.append(
+     button('Set up with GitHub',()=>registerApp(methods,api,'/auth/github-app/setup'),'primary'),
+     el('p','Create the LayerCache App for '+config.githubAppSetup+' on GitHub, then authorize it with the GitHub account you originally used.','muted'),
+     el('p','The App requests read-only access. Repositories stay disconnected until you choose to connect them.','muted'),
+    );
+   }
+  }
+  if(config.passwordLogin){let password:HTMLInputElement;const login=form('Email and password','Sign in',async f=>{try{await api('/auth/password','POST',{email:value(f,'email'),password:password.value},false);await refresh();}finally{password.value='';}});const email=appendField(login,'Email','email');email.type='email';email.autocomplete='username';email.maxLength=254;password=passwordField(login,'Password','password','current-password');login.append(el('p','Use the account provided by your LayerCache operator.','muted'));if(config.githubAppSetup || config.githubAppLogin){
+    const fallback=el('details');
+    fallback.append(el('summary','Sign in with a password'),login);
+    methods.append(fallback);
+   }else methods.append(login);
+  }
+  if(!config.githubClientId&&!config.githubAppLogin&&!config.githubAppSetup&&!config.passwordLogin)methods.append(el('p','Sign-in is not configured. Contact your LayerCache operator.','error'));
  }).catch(error=>{if(version===generation&&!session){methods.replaceChildren(el('p','Unable to load sign-in options.','error'),button('Retry',renderLogin));message(error instanceof Error?error.message:'Please retry',true);}});
 }
 function renderPasswordChange(required:boolean):HTMLElement{

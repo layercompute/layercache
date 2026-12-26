@@ -112,8 +112,8 @@ func loadCloud(path string) (cloudFile, portal.Config, error) {
 	if err != nil {
 		return file, cfg, errors.New("invalid project template")
 	}
-	if (file.GitHubClientID == "") != (file.GitHubClientSecretFile == "") || (file.GitHubClientID == "" && file.PasswordAccountsFile == "") {
-		return file, cfg, errors.New("cloud requires GitHub OAuth credentials or protected operator password accounts")
+	if (file.GitHubClientID == "") != (file.GitHubClientSecretFile == "") || (file.GitHubClientID == "" && file.PasswordAccountsFile == "" && (file.AppSetup == nil || !file.AppSetup.DashboardLogin)) {
+		return file, cfg, errors.New("cloud requires GitHub OAuth credentials, GitHub App dashboard login or protected operator password accounts")
 	}
 	if file.GitHubClientSecretFile != "" {
 		if !filepath.IsAbs(file.GitHubClientSecretFile) {

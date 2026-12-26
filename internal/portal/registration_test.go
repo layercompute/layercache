@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -32,6 +33,8 @@ func (f *manifestFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	key := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.key)})
 	body := fmt.Sprintf(`{"owner":{"login":"example","id":12345,"type":"Organization"},"external_url":%q,"permissions":%s,"events":[],"id":71,"slug":"cache-test","pem":%q,"client_id":"fixture-app-id","client_secret":"fixture-app-secret","webhook_secret":"unused-secret"}`, f.origin, appPermissions, key)
 	switch f.failure {
+	case "wrong origin":
+		body = strings.Replace(body, f.origin, "https://other.invalid", 1)
 	case "missing client":
 		body = strings.Replace(body, "fixture-app-secret", "", 1)
 	case "wrong org":
@@ -190,7 +193,8 @@ func TestAppDashboardLogin(t *testing.T) {
 	_, api := appForTest(t)
 	f := &manifestFixture{appFixture: api, origin: q.cfg.Origin}
 	q.p.registration.transport = f
-	first := passwordBrowser(t, q, initialTestPassword)
+	fallback := q.p.passwords
+	q.p.passwords = nil
 	path := "/api/teams/" + own.TeamID + "/integrations"
 	public := func(ready bool) {
 		t.Helper()
@@ -199,15 +203,30 @@ func TestAppDashboardLogin(t *testing.T) {
 			GitHubClientID                string
 			GitHubAppLogin, PasswordLogin bool
 		}](t, w)
-		if !config.PasswordLogin || config.GitHubClientID != "" || config.GitHubAppLogin != ready || strings.Contains(w.Body.String(), "fixture-app-") {
+		if config.PasswordLogin != (q.p.passwords != nil) || config.GitHubClientID != "" || config.GitHubAppLogin != ready || strings.Contains(w.Body.String(), "fixture-app-") {
 			t.Fatal("incorrect public login or device configuration")
 		}
 	}
 	public(false)
 	requireStatus(t, q.request("GET", "/auth/github", "", nil, nil), 404)
-	register := func(status int) {
+	const startPath = "/auth/github-app/setup"
+	headers := map[string]string{"Origin": q.cfg.Origin, "Content-Type": "application/json"}
+	requireStatus(t, q.request("POST", startPath, "", nil, nil), 403)
+	requireStatus(t, q.request("POST", startPath, "", nil, map[string]string{"Origin": "https://other.invalid", "Content-Type": "application/json"}), 403)
+	requireStatus(t, q.request("POST", startPath, "", nil, map[string]string{"Origin": q.cfg.Origin, "Content-Type": "text/plain"}), 403)
+	setup.DashboardLogin = false
+	requireStatus(t, q.request("POST", startPath, "", nil, headers), 404)
+	setup.DashboardLogin = true
+	untouched := func() {
 		t.Helper()
-		start := q.request("POST", path+"/manifest", "", first, nil)
+		var count int
+		if err := q.p.store.db.QueryRow("SELECT (SELECT count(*) FROM lc_portal_app)+(SELECT count(*) FROM lc_portal_sessions)").Scan(&count); err != nil || count != 0 || q.p.app.Load() != nil || q.p.appLogin.Load() != nil {
+			t.Fatal("activated registration or session before verified operator admin")
+		}
+	}
+	begin := func() (string, *browserQA) {
+		t.Helper()
+		start := q.request("POST", startPath, "", nil, headers)
 		requireStatus(t, start, 200)
 		result := decodeQA[struct {
 			Action   string
@@ -218,24 +237,107 @@ func TestAppDashboardLogin(t *testing.T) {
 			}
 		}](t, start)
 		m := result.Manifest
-		if len(m.Callbacks) != 1 || m.Callbacks[0] != q.cfg.Origin+"/auth/callback" || m.Redirect != q.cfg.Origin+"/auth/github-app/"+own.TeamID || m.InstallOAuth == nil || *m.InstallOAuth {
-			t.Fatal("login and installation callbacks mixed")
+		if len(m.Callbacks) != 1 || m.Callbacks[0] != q.cfg.Origin+"/auth/callback" || m.Redirect != q.cfg.Origin+"/auth/github-app/setup/return" || m.InstallOAuth == nil || *m.InstallOAuth || !strings.HasPrefix(result.Action, setup.formURL()+"?state=") {
+			t.Fatal("unexpected manifest")
 		}
 		action, err := url.Parse(result.Action)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := q.request("GET", "/auth/github-app/"+own.TeamID+"?code="+testCode+"&state="+action.Query().Get("state"), "", first, nil)
-		requireStatus(t, finish, status)
-		if strings.Contains(start.Body.String()+finish.Body.String(), "fixture-app-") {
-			t.Fatal("client credentials in setup response")
+		c := start.Result().Cookies()[0]
+		if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 600 || strings.Contains(start.Body.String(), c.Value) || strings.Contains(start.Body.String(), own.TeamID) {
+			t.Fatal("manifest browser binding")
+		}
+		return "/auth/github-app/setup/return?code=" + testCode + "&state=" + action.Query().Get("state"), &browserQA{cookie: c}
+	}
+	route, browser := begin()
+	secondRoute, other := begin()
+	requireStatus(t, q.request("GET", route, "", other, nil), 403)
+	requireStatus(t, q.request("GET", route+"&state=extra", "", browser, nil), 403)
+	if f.conversions != 0 {
+		t.Fatal("unbound exchange")
+	}
+	for _, bad := range []string{"wrong org", "wrong origin", "missing client", "excess permission", "subscribed"} {
+		f.failure = bad
+		badRoute, badBrowser := begin()
+		requireStatus(t, q.request("GET", badRoute, "", badBrowser, nil), 502)
+		requireStatus(t, q.request("GET", badRoute, "", badBrowser, nil), 403)
+	}
+	f.failure = ""
+	authorize := func(w *httptest.ResponseRecorder) string {
+		t.Helper()
+		requireStatus(t, w, 302)
+		u, err := url.Parse(w.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := u.Query()
+		if v.Has("scope") || v.Get("client_id") != "fixture-app-id" || v.Get("code_challenge_method") != "S256" || !strings.HasPrefix(v.Get("state"), "setup-") || strings.Contains(w.Header().Get("Location")+w.Body.String(), "fixture-app-secret") {
+			t.Fatal("expected independent App authorization")
+		}
+		q.mu.Lock()
+		q.challenge = v.Get("code_challenge")
+		q.mu.Unlock()
+		return "/auth/callback?state=" + v.Get("state")
+	}
+	convert := func(route string, b *browserQA) (string, *browserQA) {
+		t.Helper()
+		w := q.request("GET", route, "", b, nil)
+		callback := authorize(w)
+		requireStatus(t, q.request("GET", route, "", b, nil), 403)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == q.p.cookieName("pending") && c.HttpOnly && c.Secure && c.MaxAge == 600 {
+				return callback, &browserQA{cookie: c}
+			}
+		}
+		t.Fatal("missing pending cookie")
+		return "", nil
+	}
+	stale, expired := convert(secondRoute, other)
+	callbackURL, pending := convert(route, browser)
+	untouched()
+	public(false)
+	requireStatus(t, q.request("GET", callbackURL+"&code=alice", "", expired, nil), 403)
+	requireStatus(t, q.request("GET", callbackURL+"&code=alice", "", nil, nil), 403)
+	q.p.registration.mu.Lock()
+	q.p.registration.pending[expired.cookie.Value].until = time.Now().Add(-time.Minute)
+	q.p.registration.mu.Unlock()
+	requireStatus(t, q.request("GET", stale+"&code=alice", "", expired, nil), 403)
+	requireStatus(t, q.request("GET", callbackURL+"&code=recycled", "", pending, nil), 403)
+	requireStatus(t, q.request("GET", callbackURL+"&code=alice", "", pending, nil), 403)
+	untouched()
+	if !strings.Contains(q.request("GET", "/api/public-config", "", pending, nil).Body.String(), `"githubAppPending":true`) || !strings.Contains(q.request("POST", startPath, "", pending, headers).Body.String(), `"resume":true`) {
+		t.Fatal("retry would create another App")
+	}
+	retry := func() string { return authorize(q.request("GET", "/auth/github", "", pending, nil)) }
+	requireStatus(t, q.request("GET", retry()+"&error=access_denied", "", pending, nil), 403)
+	requireStatus(t, q.request("GET", retry()+"&code=bob", "", pending, nil), 403)
+	setRole := func(role string) {
+		if _, err := q.p.store.db.Exec("UPDATE lc_portal_members SET role=$1 WHERE team_id=$2 AND user_id='1'", role, own.TeamID); err != nil {
+			t.Fatal(err)
 		}
 	}
-	f.failure = "missing client"
-	register(502)
-	public(false)
-	f.failure = ""
-	register(303)
+	setRole("reader")
+	requireStatus(t, q.request("GET", retry()+"&code=alice", "", pending, nil), 403)
+	untouched()
+	setRole("admin")
+	success := retry() + "&code=alice"
+	finish := q.request("GET", success, "", pending, nil)
+	requireStatus(t, finish, 303)
+	if finish.Header().Get("Location") != "/teams/"+own.TeamID+"/settings" || f.conversions != 7 {
+		t.Fatal("wrong settings destination or duplicate conversion")
+	}
+	requireStatus(t, q.request("GET", success, "", pending, nil), 403)
+	requireStatus(t, q.request("POST", startPath, "", nil, headers), 404)
+	var initial *browserQA
+	for _, c := range finish.Result().Cookies() {
+		if c.Name == q.p.cookieName("session") {
+			initial = &browserQA{cookie: c}
+		}
+	}
+	requireStatus(t, q.request("GET", path, "", initial, nil), 200)
+	q.p.passwords = fallback
+	first := passwordBrowser(t, q, initialTestPassword)
 	public(true)
 	var sealed string
 	if err := q.p.store.db.QueryRow("SELECT sealed FROM lc_portal_app").Scan(&sealed); err != nil {
