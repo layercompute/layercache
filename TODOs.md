@@ -208,6 +208,8 @@ records the proposal; implementation and actual-device savings remain open.
   siblings after [#156](https://github.com/layercompute/layercache/pull/156)
   isolated the [shared evidence deadline](internal/attest/batch.go).
   A caller with only two seconds left no longer cuts off its sibling.
+  The [stalled provider regression](internal/attest/batch_test.go) checks
+  that an expired batch keeps only one of eight slots until cleanup.
   [Resolver](internal/attest/batch_test.go) and [storage](internal/artifact/store_space_test.go)
   tests passed three times under the race detector. Verify deployment and
   the next eligible live planner before claiming production savings.

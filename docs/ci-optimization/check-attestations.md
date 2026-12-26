@@ -254,9 +254,11 @@ acquisition and network time.
 [Shared GitHub reads](../../internal/attest/batch.go) have a separate
 four-second deadline starting when the batch begins. Joining a batch
 cannot extend its lifetime. Each HTTP request keeps its original deadline,
-so one slow upload cannot shorten another request’s wait. When all callers
-leave, the registry cancels and removes the batch. A later request always
-starts fresh after cancellation or completion.
+so one slow upload cannot shorten another request’s wait. If the provider
+ignores cancellation at batch expiry, one worker keeps a slot until the
+provider returns. Other workers release their slots immediately. When all
+callers leave, the registry cancels and removes the batch. A later request
+starts fresh after cancellation, expiry or completion.
 
 Up to five GitHub reads overlap within one planner batch. The registry
 still limits all batches to six simultaneous evidence reads. The latest

@@ -39,28 +39,36 @@ func (b *evidenceBatches) read(ctx context.Context, key string, fetch func(conte
 	batch.waiters++
 	b.mu.Unlock()
 
+	// The provider may ignore cancellation. Wake on the shared deadline,
+	// even for callers whose own deadlines are still seconds away.
 	select {
-	case <-batch.done:
-		if err := ctx.Err(); err != nil {
-			return runEvidence{}, err
-		}
-		return batch.run, batch.err
 	case <-ctx.Done():
-		b.mu.Lock()
-		batch.waiters--
-		last := batch.waiters == 0
-		if last && b.active[key] == batch {
-			delete(b.active, key)
-			batch.cancel()
-		}
-		b.mu.Unlock()
-		if last {
-			// The HTTP handler has its own deadline. Keep the final worker's
-			// admission slot until even a stuck transport has wound down.
-			<-batch.done
-		}
-		return runEvidence{}, ctx.Err()
+	case <-batch.work.Done():
+	case <-batch.done:
 	}
+	err := ctx.Err()
+	if err == nil {
+		select {
+		case <-batch.done:
+			return batch.run, batch.err
+		default:
+			err = batch.work.Err()
+		}
+	}
+	b.mu.Lock()
+	batch.waiters--
+	last := batch.waiters == 0
+	if last && b.active[key] == batch {
+		delete(b.active, key)
+		batch.cancel()
+	}
+	b.mu.Unlock()
+	if last {
+		// The HTTP handler has its own deadline. Keep the final worker's
+		// admission slot until even a stuck transport has wound down.
+		<-batch.done
+	}
+	return runEvidence{}, err
 }
 
 // Remove the batch before delivering results. A replacement for an expired
@@ -70,16 +78,18 @@ func (b *evidenceBatches) fetch(key string, batch *evidenceBatch, read func(cont
 		if recover() != nil {
 			batch.err = errGitHubRead
 		}
+		b.mu.Lock()
 		if err := batch.work.Err(); err != nil {
 			batch.err = err
 		}
-		batch.cancel()
-		b.mu.Lock()
 		if b.active[key] == batch {
 			delete(b.active, key)
 		}
+		// Publish before canceling so normal completion cannot look
+		// like a timeout to a caller selecting on both channels.
 		close(batch.done)
 		b.mu.Unlock()
+		batch.cancel()
 	}()
 	batch.run, batch.err = read(batch.work)
 }

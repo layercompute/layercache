@@ -460,3 +460,50 @@ func TestEvidenceBatchCancelsWhenAbandoned(t *testing.T) {
 		}
 	})
 }
+
+func TestStalledEvidenceReleasesLateWaitersAtBatchDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var batches evidenceBatches
+		release := make(chan struct{})
+		done := make(chan error, 8)
+		defer func() {
+			close(release)
+			if err := <-done; err != context.DeadlineExceeded {
+				t.Errorf("late result after transport release: %v", err)
+			}
+		}()
+		var reads atomic.Int32
+		read := func(context.Context) (runEvidence, error) {
+			reads.Add(1)
+			<-release // transport ignores cancellation
+			return runEvidence{head: head}, nil
+		}
+		join := func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			_, err := batches.read(ctx, "same", read)
+			done <- err
+		}
+		go join()
+		time.Sleep(3 * time.Second)
+		for range 7 {
+			go join()
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if reads.Load() != 1 || len(done) != 7 {
+			t.Fatalf("at batch expiry %d reads and %d workers still occupied, want one each", reads.Load(), 8-len(done))
+		}
+		for range 7 {
+			if err := <-done; err != context.DeadlineExceeded {
+				t.Fatalf("late waiter got %v", err)
+			}
+		}
+		run, err := batches.read(t.Context(), "same", func(context.Context) (runEvidence, error) {
+			return runEvidence{head: mainSHA}, nil
+		})
+		if err != nil || run.head != mainSHA {
+			t.Fatal("fresh request could not replace the stalled batch")
+		}
+	})
+}
