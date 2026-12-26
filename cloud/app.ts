@@ -68,9 +68,12 @@ const pages: {id: ProjectPage; label: string; description: string}[] = [
   {id: 'storage', label: 'Storage', description: 'Capacity, retained artifacts and cache maintenance'},
   {id: 'settings', label: 'Settings', description: 'Connect this project and manage access'},
 ];
-function period(): '24h' | '7d' {return new URL(location.href).searchParams.get('period') === '7d' ? '7d' : '24h';}
+function period(): '24h' | '7d' | '30d' {
+  const value = new URL(location.href).searchParams.get('period');
+  return value === '24h' || value === '7d' ? value : '30d';
+}
 function projectURL(project: string, page: ProjectPage, range: string = period()): string {
-  return `/projects/${encodeURIComponent(project)}/${page}${range === '7d' ? '?period=7d' : ''}`;
+  return `/projects/${encodeURIComponent(project)}/${page}${range === '30d' ? '' : '?period=' + encodeURIComponent(range)}`;
 }
 function teamURL(team: string): string {return `/teams/${encodeURIComponent(team)}/settings`;}
 function initialRoute(current: Session): string {
@@ -156,12 +159,13 @@ class Workspace {
     this.tabs.setAttribute('aria-label', 'Project pages');
     this.update.setAttribute('role', 'status'); this.update.setAttribute('aria-live', 'polite');
     this.selector.setAttribute('aria-label', 'Reporting period');
-    for (const [id, label] of [['24h', 'Last 24 hours'], ['7d', 'Last 7 days']]) {const option = el('option', label!); option.value = id!; this.selector.append(option);}
+    for (const [id, label] of [['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']]) {const option = el('option', label!); option.value = id!; this.selector.append(option);}
     this.selector.onchange = () => {
       if (this.route.kind !== 'project' || this.route.page === 'settings') return;
       const href = projectURL(this.route.project, this.route.page, this.selector.value);
       history.replaceState(history.state, '', href); this.updateLinks(); void this.load(true);
     };
+    this.selector.title = 'Includes only retained observations in this period.';
     const periodControl = el('label', 'Cache activity', 'period-control'); periodControl.append(this.selector);
     this.toolbar.append(periodControl, this.update);
     this.requestError.setAttribute('role', 'alert');

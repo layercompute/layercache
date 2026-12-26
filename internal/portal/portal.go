@@ -969,10 +969,12 @@ func (p *Portal) projectSnapshot(w http.ResponseWriter, r *http.Request, session
 		}
 		cache.Status = &status
 	}
-	period := 24 * time.Hour
-	if r.URL.Query().Get("period") == "7d" {
-		period = 7 * 24 * time.Hour
-	} else if value := r.URL.Query().Get("period"); value != "" && value != "24h" {
+	rangeID := r.URL.Query().Get("period")
+	if rangeID == "" {
+		rangeID = "30d"
+	}
+	period, ok := execution.ReportingPeriod(rangeID)
+	if !ok {
 		fail(w, ErrInvalid)
 		return
 	}
@@ -984,7 +986,7 @@ func (p *Portal) projectSnapshot(w http.ResponseWriter, r *http.Request, session
 	}
 	projection := map[string]any{"project": selected, "scope": team.Kind, "cache": cache, "cost": dashboard.ReadCost(p.cfg.DashboardCostsFile, "project", selected.ID), "updatedAt": now}
 	var inventory execution.Inventory
-	if read(execution.Path+"?period="+url.QueryEscape(r.URL.Query().Get("period")), &inventory) {
+	if read(execution.Path+"?period="+rangeID, &inventory) {
 		projection["executions"] = inventory
 	}
 	jsonResponse(w, 200, projection)

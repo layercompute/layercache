@@ -160,8 +160,8 @@ func TestPasswordOperatorAppRegistration(t *testing.T) {
 	f.failure = "personal"
 	requireStatus(t, q.request("POST", path, connect, first, nil), 204)
 	c, err := q.p.store.connection(t.Context(), own.Config.ProjectID)
-	if err != nil || c.AccountID != 55 || c.Xcode || c.Gradle {
-		t.Fatal("unverified account or builds enabled")
+	if err != nil || c.AccountID != 55 {
+		t.Fatal("unverified account")
 	}
 	q.p.cfg.OperatorProjects = nil
 	requireStatus(t, q.request("GET", path, "", first, nil), 403)

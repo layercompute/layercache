@@ -19,16 +19,14 @@ type connection struct {
 	Repository   string `json:"repository"`
 	RepositoryID string `json:"repositoryId"`
 	Revision     string `json:"revision"`
-	FleetProject string `json:"fleetProjectId,omitempty"`
-	Xcode        bool   `json:"xcode"`
-	Gradle       bool   `json:"gradle"`
+	FleetProject string `json:"-"` // Pin the Fleet project when paired at connection time.
 }
 
 func (s *Store) connection(ctx context.Context, project string) (connection, error) {
 	var c connection
-	err := s.db.QueryRowContext(ctx, `SELECT p.id,p.team_id,p.repository,p.repository_id,c.app_id,c.installation_id,c.account_id,c.revision,c.fleet_project,c.xcode,c.gradle
+	err := s.db.QueryRowContext(ctx, `SELECT p.id,p.team_id,p.repository,p.repository_id,c.app_id,c.installation_id,c.account_id,c.revision,c.fleet_project
  FROM lc_portal_connections c JOIN lc_portal_projects p ON p.id=c.project_id AND p.team_id=c.team_id AND p.repository_id=c.repository_id AND p.repository=c.repository
- JOIN lc_portal_teams t ON t.id=p.team_id WHERE p.id=$1 AND t.kind='team'`, project).Scan(&c.Project, &c.Team, &c.Repository, &c.RepositoryID, &c.AppID, &c.InstallationID, &c.AccountID, &c.Revision, &c.FleetProject, &c.Xcode, &c.Gradle)
+ JOIN lc_portal_teams t ON t.id=p.team_id WHERE p.id=$1 AND t.kind='team'`, project).Scan(&c.Project, &c.Team, &c.Repository, &c.RepositoryID, &c.AppID, &c.InstallationID, &c.AccountID, &c.Revision, &c.FleetProject)
 	return c, err
 }
 
@@ -50,11 +48,9 @@ func (s *Store) changeConnection(ctx context.Context, user, action string, c con
 	var result sql.Result
 	switch action {
 	case "connect":
-		result, err = tx.ExecContext(ctx, `INSERT INTO lc_portal_connections(project_id,team_id,repository,repository_id,app_id,installation_id,account_id,revision,fleet_project,xcode,gradle) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'',FALSE,FALSE) ON CONFLICT DO NOTHING`, c.Project, c.Team, c.Repository, c.RepositoryID, c.AppID, c.InstallationID, c.AccountID, randomID(""))
+		result, err = tx.ExecContext(ctx, `INSERT INTO lc_portal_connections(project_id,team_id,repository,repository_id,app_id,installation_id,account_id,revision,fleet_project,xcode,gradle) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,FALSE,FALSE) ON CONFLICT DO NOTHING`, c.Project, c.Team, c.Repository, c.RepositoryID, c.AppID, c.InstallationID, c.AccountID, randomID(""), c.FleetProject)
 	case "disconnect":
 		result, err = tx.ExecContext(ctx, `DELETE FROM lc_portal_connections WHERE project_id=$1 AND revision=$2`, c.Project, c.Revision)
-	case "builds":
-		result, err = tx.ExecContext(ctx, `UPDATE lc_portal_connections SET fleet_project=$3,xcode=$4,gradle=$5,revision=$6 WHERE project_id=$1 AND revision=$2`, c.Project, c.Revision, c.FleetProject, c.Xcode, c.Gradle, randomID(""))
 	default:
 		return ErrInvalid
 	}
@@ -113,12 +109,12 @@ func (p *Portal) integrations(w http.ResponseWriter, r *http.Request, session Se
 	for _, project := range projects {
 		c, err := p.store.connection(r.Context(), project.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			c = connection{Project: project.ID, Repository: project.Repository, RepositoryID: project.RepositoryID}
+			c = connection{Project: project.ID, Repository: project.Repository, Team: project.TeamID, RepositoryID: project.RepositoryID}
 		} else if err != nil {
 			fail(w, err)
 			return
 		}
-		rows = append(rows, row{connection: c, Paired: p.cfg.Fleet.paired(project.TeamID, project.ID, project.RepositoryID), Moved: p.repositoryMoved(project.RepositoryID), Reader: project.ID == p.appReaderProject})
+		rows = append(rows, row{connection: c, Paired: p.cfg.Fleet.forConnection(c), Moved: p.repositoryMoved(project.RepositoryID), Reader: project.ID == p.appReaderProject})
 	}
 	installURL := ""
 	if p.app.Load() != nil {
@@ -154,8 +150,6 @@ func (p *Portal) changeIntegration(w http.ResponseWriter, r *http.Request, sessi
 		Project  string `json:"project"`
 		Action   string `json:"action"`
 		Revision string `json:"revision"`
-		Xcode    bool   `json:"xcode"`
-		Gradle   bool   `json:"gradle"`
 	}
 	if readJSON(w, r, &input) != nil {
 		fail(w, ErrInvalid)
@@ -186,7 +180,6 @@ func (p *Portal) changeIntegration(w http.ResponseWriter, r *http.Request, sessi
 	if c.Revision != "" {
 		pin = &c.Binding
 	}
-	verify := true
 	switch input.Action {
 	case "connect":
 		if pin != nil {
@@ -194,33 +187,17 @@ func (p *Portal) changeIntegration(w http.ResponseWriter, r *http.Request, sessi
 			return
 		}
 		c = connection{Project: project.ID, Team: project.TeamID, Repository: project.Repository, RepositoryID: project.RepositoryID}
-	case "disconnect", "verify", "builds":
+		c.FleetProject = p.cfg.Fleet.forConnection(c)
+	case "disconnect", "verify":
 		if pin == nil {
 			fail(w, ErrConflict)
 			return
-		}
-		if input.Action == "disconnect" {
-			verify = false
-		}
-		if input.Action == "builds" {
-			verify = input.Xcode && !c.Xcode || input.Gradle && !c.Gradle
-			if input.Xcode || input.Gradle {
-				paired := p.cfg.Fleet.paired(c.Team, c.Project, c.RepositoryID)
-				if paired == "" || (c.FleetProject != "" && c.FleetProject != paired) {
-					fail(w, ErrDenied)
-					return
-				}
-				c.FleetProject = paired
-			} else {
-				c.FleetProject = ""
-			}
-			c.Xcode, c.Gradle = input.Xcode, input.Gradle
 		}
 	default:
 		fail(w, ErrInvalid)
 		return
 	}
-	if verify {
+	if input.Action != "disconnect" {
 		if p.repositoryMoved(c.RepositoryID) {
 			appFailure(w, c.Repository, githubapp.ErrMoved)
 			return
