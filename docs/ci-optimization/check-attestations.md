@@ -259,8 +259,10 @@ For example, `step` means a required step was missing, repeated the wrong
 number of times or unsuccessful. `github_read` means the server could not
 obtain complete GitHub evidence. The response stays empty on a miss.
 
-Each registry emits at most 64 lines per one-minute window, once per
-job, result and deadline flag. These samples exclude request coordinates,
+Each registry accepts at most 64 samples per one-minute window, once per
+job, result and deadline flag. A background writer holds at most 64 samples,
+including the current write. A full queue drops new samples. Resolution
+times exclude queue delay and output. These samples exclude request coordinates,
 credentials and upstream errors. Use the planner's decisions for counts.
 
 Configure the project on the server with its approved workflow path, runner

@@ -3,6 +3,7 @@ package attest
 import (
 	"errors"
 	"log"
+	"os"
 	"sync"
 	"time"
 )
@@ -56,10 +57,21 @@ type resolveTrace struct {
 	oidc, evidence, load, store time.Duration
 }
 
+const diagnosticLimit = 64
+
+type resolveSample struct {
+	trace    resolveTrace
+	deadline bool
+	total    time.Duration
+}
+
 type resolveDiagnostics struct {
-	mu    sync.Mutex
-	until time.Time
-	seen  map[diagnosticKey]bool
+	logger  *log.Logger
+	writer  sync.WaitGroup
+	pending []resolveSample
+	mu      sync.Mutex
+	until   time.Time
+	seen    map[diagnosticKey]bool
 }
 
 type diagnosticKey struct {
@@ -77,12 +89,34 @@ func (d *resolveDiagnostics) report(t resolveTrace, deadline bool) {
 		d.seen = make(map[diagnosticKey]bool)
 		d.until = now.Add(time.Minute)
 	}
-	if len(d.seen) >= 64 || d.seen[k] {
+	if len(d.seen) >= diagnosticLimit || d.seen[k] || len(d.pending) >= diagnosticLimit {
 		d.mu.Unlock()
 		return
 	}
 	d.seen[k] = true
+	d.pending = append(d.pending, resolveSample{t, deadline, now.Sub(t.start)})
+	if len(d.pending) == 1 {
+		d.writer.Go(d.drain)
+	}
 	d.mu.Unlock()
-	log.Printf("check_attestation_resolve check=%.64q result=%s deadline=%t oidc_ms=%d evidence_ms=%d load_ms=%d store_ms=%d total_ms=%d",
-		t.check, t.result, deadline, t.oidc.Milliseconds(), t.evidence.Milliseconds(), t.load.Milliseconds(), t.store.Milliseconds(), now.Sub(t.start).Milliseconds())
+}
+
+// Keep the active write at the front of the queue. A blocked sink can
+// retain one worker and at most one window of samples across any number
+// of windows. The worker exits when idle. No write holds the queue lock.
+func (d *resolveDiagnostics) drain() {
+	d.mu.Lock()
+	if d.logger == nil {
+		d.logger = log.New(os.Stderr, "", log.LstdFlags)
+	}
+	for len(d.pending) > 0 {
+		s := d.pending[0]
+		d.mu.Unlock()
+		d.logger.Printf("check_attestation_resolve check=%.64q result=%s deadline=%t oidc_ms=%d evidence_ms=%d load_ms=%d store_ms=%d total_ms=%d",
+			s.trace.check, s.trace.result, s.deadline, s.trace.oidc.Milliseconds(), s.trace.evidence.Milliseconds(), s.trace.load.Milliseconds(), s.trace.store.Milliseconds(), s.total.Milliseconds())
+		d.mu.Lock()
+		d.pending = d.pending[1:]
+	}
+	d.pending = nil
+	d.mu.Unlock()
 }

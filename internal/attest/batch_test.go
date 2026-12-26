@@ -210,9 +210,8 @@ func TestResolveConcurrentStoreAndStaggeredEvidence(t *testing.T) {
 	batch(checks[:3])
 	r.GitHub = delayedEvidence{api.fakeGitHub}
 	var logs bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&logs)
-	defer log.SetOutput(prev)
+	r.diagnostics.writer.Wait()
+	r.diagnostics.logger = log.New(&logs, "", 0)
 	slow, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	req := httptest.NewRequestWithContext(slow, "POST", ResolvePath, bytes.NewReader(marshal(t, checks[3])))
@@ -220,6 +219,7 @@ func TestResolveConcurrentStoreAndStaggeredEvidence(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
+	r.diagnostics.writer.Wait()
 	if w.Code != 404 || w.Body.Len() != 0 || !strings.Contains(logs.String(), `check="fallow" result=github_read deadline=true`) {
 		t.Fatal("slow evidence must miss with an operator-only deadline reason")
 	}
