@@ -515,7 +515,5 @@ input[type="checkbox"] { width: 16px; min-height: 16px; accent-color: var(--teal
 .connection-info { display: grid; flex: 1 1 260px; gap: 5px; font-size: 13px; }
 .connection-actions, .connection-builds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .connection-builds { flex-basis: 100%; padding: 10px 12px; border-radius: 8px; background: #f5f7f8; font-size: 12px; }
-.connection-builds > span { margin-right: auto; }
 .connection-state { color: var(--muted); font-size: 12px; }
 .connection-state.linked { color: var(--teal); }
-.connection-builds [aria-pressed=true] { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); }

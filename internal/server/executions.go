@@ -85,12 +85,8 @@ func (server *Server) executionInventory(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "execution observations unavailable"})
 		return
 	}
-	period := 24 * time.Hour
-	switch r.URL.Query().Get("period") {
-	case "", "24h":
-	case "7d":
-		period = 7 * 24 * time.Hour
-	default:
+	period, ok := execution.ReportingPeriod(r.URL.Query().Get("period"))
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid inventory period"})
 		return
 	}

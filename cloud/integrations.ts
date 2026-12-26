@@ -3,8 +3,8 @@ import type {API} from './types.js';
 
 type Connection = {
   project: string; repository: string; repositoryId: string; revision: string;
-  installationId: number; accountId: number; fleetProjectId?: string;
-  repositoryMoved?: boolean; checkReader?: boolean; pairedFleetProjectId?: string; xcode: boolean; gradle: boolean;
+  installationId: number; accountId: number;
+  repositoryMoved?: boolean; checkReader?: boolean; pairedFleetProjectId?: string;
 };
 type Settings = {installUrl: string; registrationOrganization?: string; registrationLogin?: boolean; projects: Connection[]};
 
@@ -29,7 +29,7 @@ export async function registerApp(parent: HTMLElement, api: API, path: string) {
 }
 
 export function integrations(team: string, api: API): HTMLElement {
-  const section = panel('GitHub App & LayerFleet', 'Select repositories on GitHub, then verify each project here. Connecting a repository leaves both build caches off.');
+  const section = panel('GitHub App & LayerFleet', 'Verify each project here. Connecting a paired repository gives eligible LayerFleet builds access to Xcode and Gradle caches.');
   const url = '/api/teams/' + encodeURIComponent(team) + '/integrations';
   const content = el('div', 'Loading connections…', 'connections');
   const message = el('p', '', 'muted');
@@ -86,8 +86,8 @@ export function integrations(team: string, api: API): HTMLElement {
       const actions = el('div', '', 'connection-actions');
       group.append(info, actions);
       content.append(group);
-      const change = async (operation: string, result: string, extra = {}) => {
-        await api(url, 'POST', {project: row.project, revision: row.revision, action: operation, ...extra});
+      const change = async (operation: 'connect' | 'verify' | 'disconnect', result: string) => {
+        await api(url, 'POST', {project: row.project, revision: row.revision, action: operation});
         if (!section.isConnected) return;
         await load();
         message.textContent = row.repository + ' · ' + result;
@@ -111,23 +111,11 @@ export function integrations(team: string, api: API): HTMLElement {
         } else message.textContent = '';
       }, 'danger'));
       if (row.repositoryMoved) continue;
-      const enabled = row.pairedFleetProjectId && (!row.fleetProjectId || row.fleetProjectId === row.pairedFleetProjectId) && data.installUrl;
-      if (!enabled) {
+      if (!row.pairedFleetProjectId || !data.installUrl) {
         info.append(el('span', 'LayerFleet unavailable. Ask your operator to check the project pairing.', 'muted'));
-        if (row.xcode || row.gradle) actions.append(action('Disable builds', () => change('builds', 'Build caches disabled.', {xcode: false, gradle: false})));
         continue;
       }
-      const builds = el('div', '', 'connection-builds');
-      builds.append(el('span', 'LayerFleet · ' + row.pairedFleetProjectId));
-      for (const kind of ['xcode', 'gradle'] as const) {
-        const name = kind === 'xcode' ? 'Xcode' : 'Gradle';
-        const control = action(name + (row[kind] ? ' on' : ' off'), () =>
-          change('builds', name + (row[kind] ? ' disabled.' : ' enabled.'), {xcode: row.xcode, gradle: row.gradle, [kind]: !row[kind]}));
-        control.setAttribute('aria-pressed', String(row[kind]));
-        control.setAttribute('aria-label', name + ' cache for ' + row.repository);
-        builds.append(control);
-      }
-      group.append(builds);
+      group.append(el('div', 'LayerFleet · ' + row.pairedFleetProjectId + ' · Xcode and Gradle available for eligible builds', 'connection-builds'));
     }
   }
   void load().catch(() => content.replaceChildren(el('span', 'Connections unavailable. Refresh to try again.', 'error')));

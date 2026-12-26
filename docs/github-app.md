@@ -141,7 +141,7 @@ the saved mapping. **Disconnect** works during GitHub outages and locally
 revokes both build grants and the [App check reader](ci-optimization/check-attestations.md).
 It does not uninstall the App from other projects. GitHub revocation blocks
 new grants on the next verification. Previously issued build grants expire
-within 15 minutes. Disable or disconnect locally for immediate denial of
+within 15 minutes. Disconnect locally for immediate denial of
 subsequent requests. In-flight transfers may finish.
 
 ## Optional LayerFleet build access
@@ -164,10 +164,18 @@ on the Fleet server. Configure the lowercase SHA-256 digest on LayerCache.
 }
 ```
 
-After connecting, enable Xcode or Gradle independently. Fleet must authorize
+A verified connection and matching operator pairing make Xcode and Gradle
+available automatically. This includes projects connected before pairing.
+The former Xcode and Gradle switches no longer control access. Review
+existing pairings before upgrading. Disconnect any repository that should
+lose App access, or remove its pairing to keep only check reads. A saved
+Fleet project pin must still match. To change it, disconnect the repository
+and verify the new connection.
+
+Fleet must authorize
 the creator and active build, verify a clean materialized source, restrict
 publication to trusted builds and fall back to a normal build on denial or
-timeout. The grant endpoint checks the pairing, opt-in and GitHub commit
+timeout. The grant endpoint checks the active connection, pairing, GitHub commit
 and tree. It cannot verify the worker's local checkout or lease.
 
 Fleet calls `POST /v1/layerfleet/grants` with its service Bearer and JSON
@@ -189,8 +197,7 @@ Never send the service credential to a build or log grant bodies.
   `/v1/gradle-cache/{hash}` for GET or PUT. The grant covers that project's
   compatibility namespace.
 
-Every settings change rotates the local connection revision. New requests
-must match it. Neither build path grants administrative or retained artifact
+Each connection has a fresh revision. New requests must match it. Neither build path grants administrative or retained artifact
 access. Required handoffs still use retained artifacts.
 
 ## Evidence

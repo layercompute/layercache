@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/layercache/layercache/internal/access"
+	"github.com/layercache/layercache/internal/dashboard"
 	"github.com/layercache/layercache/internal/execution"
 )
 
@@ -57,4 +58,24 @@ func TestExecutionPortalProjectsOnlyAuthorizedInventoryAndRechecksMembership(t *
 		t.Fatal(err)
 	}
 	requireStatus(t, q.request("GET", path, "", bob, nil), 403)
+}
+
+func TestProjectSnapshotPeriods(t *testing.T) {
+	q := newPortalQA(t)
+	alice := q.login("alice")
+	project := q.project(alice, q.team(alice, "Periods"), "acme/alpha")
+	path := "/api/projects/" + project.ID + "/snapshot"
+	for query, days := range map[string]int{"": 30, "?period=30d": 30, "?period=7d": 7, "?period=24h": 1} {
+		w := q.request("GET", path+query, "", alice, nil)
+		requireStatus(t, w, 200)
+		got := decodeQA[struct {
+			Cache      dashboard.Cache
+			Executions *execution.Inventory
+		}](t, w)
+		want := time.Duration(days) * 24 * time.Hour
+		if got.Cache.Report == nil || got.Cache.Report.To.Sub(got.Cache.Report.From) != want || got.Executions == nil || got.Executions.To.Sub(got.Executions.From) != want {
+			t.Fatalf("%q: expected both reports to cover %d days", query, days)
+		}
+	}
+	requireStatus(t, q.request("GET", path+"?period=31d", "", alice, nil), 400)
 }
