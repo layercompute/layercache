@@ -29,12 +29,19 @@ func (s AppSetup) valid(c Config) bool {
 	if c.App != nil || !strings.HasPrefix(c.Origin, "https://") || !loginPattern.MatchString(s.Organization) || s.OrganizationID <= 0 {
 		return false
 	}
-	for _, op := range c.OperatorProjects {
+	_, ok := s.owner(c.OperatorProjects)
+	return ok
+}
+
+// Every imported project in a team must have the same configured owner.
+// The shared profile can change independently through other login methods.
+func (s AppSetup) owner(projects []OperatorProject) (User, bool) {
+	for _, op := range projects {
 		if op.TeamID == s.Team && op.Owner.ID == s.Operator {
-			return true
+			return op.Owner, true
 		}
 	}
-	return false
+	return User{}, false
 }
 
 func (s AppSetup) formURL() string {

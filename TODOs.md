@@ -30,6 +30,7 @@ records the proposal; implementation and actual-device savings remain open.
   password fallback. CLI login and CI observation remain unchanged.
   The [operator sign-in test](internal/portal/registration_test.go) covers
   separate browser attempts, cancellation and retry, expired credentials,
+  renamed GitHub accounts, stale shared profiles,
   [encrypted registration](internal/portal/registration.go), PKCE, project
   scope and [rollback](docs/github-app.md#operator-dashboard-sign-in).
   Local portal, CLI, identity, attestation and focused race tests passed.

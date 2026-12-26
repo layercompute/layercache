@@ -312,6 +312,17 @@ func TestAppDashboardLogin(t *testing.T) {
 	retry := func() string { return authorize(q.request("GET", "/auth/github", "", pending, nil)) }
 	requireStatus(t, q.request("GET", retry()+"&error=access_denied", "", pending, nil), 403)
 	requireStatus(t, q.request("GET", retry()+"&code=bob", "", pending, nil), 403)
+	// Other clients can refresh the shared profile independently of the
+	// configured import and the account verified during App authorization.
+	profile := func(login string) {
+		t.Helper()
+		if err := q.p.store.UpsertUser(t.Context(), User{ID: own.Owner.ID, Login: login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile("renamed")
+	requireStatus(t, q.request("GET", retry()+"&code=renamed", "", pending, nil), 403)
+	untouched()
 	setRole := func(role string) {
 		if _, err := q.p.store.db.Exec("UPDATE lc_portal_members SET role=$1 WHERE team_id=$2 AND user_id='1'", role, own.TeamID); err != nil {
 			t.Fatal(err)
@@ -335,6 +346,7 @@ func TestAppDashboardLogin(t *testing.T) {
 			initial = &browserQA{cookie: c}
 		}
 	}
+	// The profile still has the wrong login when the first session loads.
 	requireStatus(t, q.request("GET", path, "", initial, nil), 200)
 	q.p.passwords = fallback
 	first := passwordBrowser(t, q, initialTestPassword)
@@ -386,23 +398,36 @@ func TestAppDashboardLogin(t *testing.T) {
 		t.Fatal("missing bounded App session")
 		return nil
 	}
+	profile("renamed")
+	callback("renamed", 403)
 	callback("recycled", 403)
 	callback("bob", 403)
 	q.mu.Lock()
 	q.tokenExpiresIn = 3600
 	q.mu.Unlock()
 	second := callback("alice", 303)
+	profile("stale")
 	info := q.request("GET", "/api/session", "", second, nil)
 	requireStatus(t, info, 200)
 	current := decodeQA[struct {
+		User                                              User
 		AuthMethod                                        string
 		CanChangePassword, CanCreateTeam, CanManageGitHub bool
 		Projects                                          []Project
 		Teams                                             []Team
 	}](t, info)
-	if current.AuthMethod != "github-app" || current.CanChangePassword || current.CanCreateTeam || current.CanManageGitHub || len(current.Teams) != 1 || current.Teams[0].ID != own.TeamID || len(current.Projects) != 1 || current.Projects[0].ID != own.Config.ProjectID {
+	if current.User != own.Owner || current.AuthMethod != "github-app" || current.CanChangePassword || current.CanCreateTeam || current.CanManageGitHub || len(current.Teams) != 1 || current.Teams[0].ID != own.TeamID || len(current.Projects) != 1 || current.Projects[0].ID != own.Config.ProjectID {
 		t.Fatal("App session exceeded or lost operator scope")
 	}
+	raw, err := q.p.store.Session(t.Context(), second.cookie.Value)
+	if err != nil || raw.User.Login != "stale" {
+		t.Fatal("App session mutated the shared profile")
+	}
+	raw.User.ID = "2"
+	if q.p.authenticateSession(&raw) == nil {
+		t.Fatal("App marker accepted a different session owner")
+	}
+	profile(own.Owner.Login)
 	settings := q.request("GET", path, "", second, nil)
 	requireStatus(t, settings, 200)
 	if strings.Contains(info.Body.String()+settings.Body.String(), "fixture-app-") || !strings.Contains(settings.Body.String(), own.Config.ProjectID) {

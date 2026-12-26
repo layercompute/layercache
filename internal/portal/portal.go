@@ -593,8 +593,13 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		// An App user token proves identity once. Never persist it or give the
 		// session the provisioning and invitation authority of legacy OAuth.
 		setup := p.cfg.AppSetup
+		owner, ok := setup.owner(p.cfg.OperatorProjects)
+		if !ok || user != owner {
+			loginDenied(w, pending)
+			return
+		}
 		team, err := p.dashboardTeam(r, Session{User: user, AuthMethod: "github-app"}, setup.Team)
-		if err != nil || user.ID != setup.Operator || !team.OperatorManaged || pending != nil && team.Role != "admin" {
+		if err != nil || !team.OperatorManaged || pending != nil && team.Role != "admin" {
 			loginDenied(w, pending)
 			return
 		}

@@ -264,13 +264,20 @@ func (p *Portal) passwordSession(w http.ResponseWriter, r *http.Request, account
 func (p *Portal) authenticateSession(session *Session) error {
 	if marker, ok := strings.CutPrefix(session.EncryptedToken, appSessionPrefix); ok {
 		oauth := p.dashboardOAuth()
-		if !oauth.app || session.User.ID != p.cfg.AppSetup.Operator {
+		if !oauth.app {
+			return ErrDenied
+		}
+		owner, ok := p.cfg.AppSetup.owner(p.cfg.OperatorProjects)
+		if !ok || session.User.ID != owner.ID {
 			return ErrDenied
 		}
 		identity, err := p.unseal(marker, p.appSessionPurpose(oauth.id))
-		if err != nil || identity != session.User.ID+"\n"+session.User.Login {
+		if err != nil || identity != owner.ID+"\n"+owner.Login {
 			return ErrDenied
 		}
+		// The sealed identity matches the configured owner. Ignore the
+		// mutable profile login joined by Store.Session for other providers.
+		session.User = owner
 		session.AuthMethod = "github-app"
 		return nil
 	}

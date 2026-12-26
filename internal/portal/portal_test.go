@@ -170,6 +170,8 @@ func newPortalQA(t *testing.T, configure ...func(*Config)) *portalQA {
 			id, login := 1, "alice"
 			if token == "Bearer github-recycled" {
 				id = 3
+			} else if token == "Bearer github-renamed" {
+				login = "renamed"
 			} else if token == "Bearer github-bob" {
 				id, login = 2, "bob"
 			} else if token != "Bearer github-alice" {
