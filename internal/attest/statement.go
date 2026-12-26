@@ -142,11 +142,15 @@ func Verify(data []byte, public ed25519.PublicKey, expected Expected, now time.T
 		return Predicate{}, errors.New("CI attestation does not match the required check")
 	}
 	p := s.Predicate
-	if maxAge <= 0 || maxAge > MaxAge || p.CompletedAt.IsZero() || p.CompletedAt.After(now) ||
-		!now.Before(p.ExpiresAt) || p.ExpiresAt.After(p.CompletedAt.Add(MaxAge)) || !now.Before(p.CompletedAt.Add(maxAge)) {
+	if !p.fresh(now, maxAge) {
 		return Predicate{}, errors.New("CI attestation outside freshness window")
 	}
 	return p, nil
+}
+
+func (p Predicate) fresh(now time.Time, maxAge time.Duration) bool {
+	return maxAge > 0 && maxAge <= MaxAge && !p.CompletedAt.IsZero() && !p.CompletedAt.After(now) &&
+		now.Before(p.ExpiresAt) && !p.ExpiresAt.After(p.CompletedAt.Add(MaxAge)) && now.Before(p.CompletedAt.Add(maxAge))
 }
 
 func ParseExpected(data []byte) (Expected, error) {

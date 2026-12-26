@@ -147,10 +147,13 @@ func testPolicy(e Expected) Policy {
 	}
 }
 
-type revokedReader struct{ fakeGitHub }
+type scopedReader struct {
+	fakeGitHub
+	current func(context.Context) bool
+}
 
-func (r revokedReader) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
-	return r.fakeGitHub, func(context.Context) bool { return false }, nil
+func (r scopedReader) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
+	return r.fakeGitHub, r.current, nil
 }
 
 func TestRegistry(t *testing.T) {
@@ -227,7 +230,7 @@ func TestRegistry(t *testing.T) {
 	if err := r.observe(ctx, mint("observe", prClaims(e, "42"))); err != nil {
 		t.Fatal(err)
 	}
-	r.GitHub = revokedReader{api}
+	r.GitHub = scopedReader{api, func(context.Context) bool { return false }}
 	if _, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil {
 		t.Fatal("issued receipt after disconnect")
 	}
@@ -388,9 +391,20 @@ func TestRegistry(t *testing.T) {
 		})
 	}
 
-	for b := range r.observed.expiry {
-		r.observed.expiry[b] = time.Now().Add(-time.Second)
+	calls := 0
+	r.GitHub = scopedReader{api, func(context.Context) bool {
+		calls++
+		if calls == 2 {
+			for b := range r.observed.expiry {
+				r.observed.expiry[b] = time.Now().Add(-time.Second)
+			}
+		}
+		return true
+	}}
+	if data, err := r.Resolve(ctx, resolve, e, MaxAge); err == nil || data != nil || calls != 2 {
+		t.Fatal("must recheck observation expiry after the last connection check")
 	}
+	r.GitHub = api
 	if _, err := r.Lookup(ctx, read, e, MaxAge); err == nil {
 		t.Fatal("lookup accepted a stored receipt after observation expiry")
 	}

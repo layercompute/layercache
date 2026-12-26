@@ -37,7 +37,11 @@ records the proposal; implementation and actual-device savings remain open.
   confirmed. No new Relay project entries appeared from 21:48 to 22:08 UTC.
   LayerCache owns [grant diagnostics](internal/portal/fleet_log.go).
   [Grant tests](internal/portal/integrations_test.go) cover both installation
-  selections, rejection categories and a full queue. Fleet owns source admission
+  selections, rejection categories and a full queue.
+  [#155](https://github.com/layercompute/layercache/commit/44f74c26690f81fe7c3fdb59912e2cd8393d0b74)
+  went live at 22:48 UTC. The anonymous grant probe produced the expected
+  401 diagnostic and all four stored receipts survived the restart.
+  Fleet owns source admission
   and worker outcomes. Confirm each live grant and a matching remote read
   before attributing any saved time to the connection.
 
@@ -192,6 +196,23 @@ records the proposal; implementation and actual-device savings remain open.
   receipts intact. No request timing survived for the original two
   misses. Classify the next live misses while keeping public
   responses empty and fresh execution intact.
+
+- [ ] **Return verified receipts within Relay’s five-second client deadline.**
+  December 26, LayerCache attestation owner. On [Relay #4891](https://github.com/relayphone/relay/pull/4891)
+  the shared evidence took 2720–2726 ms and storage took 228–281 ms.
+  Two of three sampled resolutions exceeded three seconds. Shorten the
+  shared reads and independent flushes. Bound server wait even on blocked
+  I/O. Preserve fresh attempt, observation, signature and expiry checks.
+  [Local HTTP timings](docs/ci-optimization/check-attestations.md#december-26-timing-evidence)
+  with injected delays improved from 3025 to 2328 ms median for three
+  siblings after [#156](https://github.com/layercompute/layercache/pull/156)
+  isolated the [shared evidence deadline](internal/attest/batch.go).
+  A caller with only two seconds left no longer cuts off its sibling.
+  The [stalled provider regression](internal/attest/batch_test.go) checks
+  that an expired batch keeps only one of eight slots until cleanup.
+  [Resolver](internal/attest/batch_test.go) and [storage](internal/artifact/store_space_test.go)
+  tests passed three times under the race detector. Verify deployment and
+  the next eligible live planner before claiming production savings.
 
 - [ ] **Repair native cache preparation and measure complete operations.**
   Owner: LayerCache measurement/native integrations, coordinated with the

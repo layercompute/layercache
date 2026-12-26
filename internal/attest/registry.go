@@ -13,10 +13,11 @@ import (
 
 	"github.com/layercache/layercache/internal/artifact"
 	"github.com/layercache/layercache/internal/githubauth"
-	"golang.org/x/sync/singleflight"
 )
 
 const Integration = "ci-attestation"
+
+const resolutionBudget = 4 * time.Second
 
 var workflowPath = regexp.MustCompile(`^\.github/workflows/[A-Za-z0-9_-]+\.ya?ml$`)
 
@@ -61,7 +62,7 @@ type Registry struct {
 	observed    observations
 	diagnostics resolveDiagnostics
 	reads       chan struct{}
-	runs        singleflight.Group
+	runs        evidenceBatches
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {
@@ -102,7 +103,7 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	if r.Store == nil || r.OIDC == nil || r.GitHub == nil || len(r.PublicKey) != ed25519.PublicKeySize || token == "" || maxAge <= 0 || maxAge > MaxAge {
 		return nil, errors.New("attestation registry unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, resolutionBudget)
 	defer cancel()
 	op := "read"
 	if issue {
@@ -171,6 +172,20 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	}
 	trace.result = "connection"
 	if check.current != nil && !check.current(ctx) {
+		return nil, artifact.ErrNotFound
+	}
+	// A slow flush or connection check can cross an expiry boundary.
+	trace.result = "context"
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	trace.result = "observation_binding"
+	if !r.observed.matches(check.observation, now) {
+		return nil, artifact.ErrNotFound
+	}
+	trace.result = "verify"
+	if !p.fresh(now, maxAge) {
 		return nil, artifact.ErrNotFound
 	}
 	trace.result = "hit"

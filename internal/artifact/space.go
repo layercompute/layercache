@@ -90,11 +90,14 @@ func (store *Store) SyncStaged(ctx context.Context, file interface{ Sync() error
 }
 
 func (store *Store) syncStaged(ctx context.Context, file interface{ Sync() error }) error {
-	store.spaceMu.Lock()
-	defer store.spaceMu.Unlock()
+	// Each writer already admitted and wrote its bytes under spaceMu.
+	// Flush its private staging file independently, then serialize the
+	// post-flush reserve probe with all other probes and writes.
 	if err := file.Sync(); err != nil {
 		return err
 	}
+	store.spaceMu.Lock()
+	defer store.spaceMu.Unlock()
 	return store.ensureFreeSpace(ctx, 0)
 }
 

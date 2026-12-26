@@ -140,8 +140,9 @@ type runEvidence struct {
 }
 
 type confirmedCheck struct {
-	completed time.Time
-	current   func(context.Context) bool
+	observation binding
+	completed   time.Time
+	current     func(context.Context) bool
 }
 
 func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githubauth.ActionsIdentity) (confirmedCheck, error) {
@@ -152,14 +153,15 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 		planner.RunID, planner.CheckRunID, planner.Commit, e.BaseSHA, e.TreeSHA, e.MergeSHA,
 		e.WorkflowSHA256, e.RunID, e.RunAttempt,
 	}, "\x00")
-	result, err, _ := r.runs.Do(key, func() (any, error) { return r.confirmRun(ctx, e, planner.Commit) })
+	run, err := r.runs.read(ctx, key, func(work context.Context) (runEvidence, error) {
+		return r.confirmRun(work, e, planner.Commit)
+	})
 	if err != nil {
 		return confirmedCheck{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return confirmedCheck{}, err
 	}
-	run := result.(runEvidence)
 	completed, err := run.page.validate(e, run.head, r.Policy, run.tools)
 	if err != nil {
 		return confirmedCheck{}, err
@@ -168,12 +170,16 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 	// Match the unique full gate from the validated job inventory to its
 	// independently observed PR identity, even when returning a stored receipt.
 	for _, j := range run.page.Jobs {
-		if j.Name == "check" && r.observed.matches(binding{
+		if j.Name != "check" {
+			continue
+		}
+		b := binding{
 			project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: r.Policy.Workflow,
 			run: e.RunID, attempt: e.RunAttempt, ref: run.ref,
 			merge: e.MergeSHA, checkURL: j.CheckURL,
-		}, time.Now()) {
-			return confirmedCheck{completed, run.current}, nil
+		}
+		if r.observed.matches(b, time.Now()) {
+			return confirmedCheck{b, completed, run.current}, nil
 		}
 	}
 	return confirmedCheck{}, errObservation
@@ -191,6 +197,9 @@ func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (
 		BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error)
 	}); ok {
 		reader, live, err := provider.BeginEvidence(ctx)
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
 		if err != nil || reader == nil || live == nil {
 			return zero, errInstallation
 		}
@@ -208,17 +217,19 @@ func (r *Registry) confirmRun(ctx context.Context, e Expected, mainSHA string) (
 		route string
 		out   any
 	}{
+		{"/actions/runs/" + e.RunID + "/attempts/" + e.RunAttempt + "/jobs?per_page=100", &page},
 		{"/git/commits/" + mainSHA, &main},
 		{"/git/commits/" + e.MergeSHA, &merge},
 		{"/commits/" + mainSHA + "/pulls?per_page=2", &prs},
 		{"/compare/" + e.BaseSHA + "..." + mainSHA + "?per_page=1", &comparison},
 		{"/contents/" + r.Policy.Workflow + "?ref=" + e.BaseSHA, e.WorkflowSHA256},
 		{"/contents/" + r.Policy.Workflow + "?ref=" + e.MergeSHA, e.WorkflowSHA256},
-		{"/actions/runs/" + e.RunID + "/attempts/" + e.RunAttempt + "/jobs?per_page=100", &page},
 	}
-	// Bound API fan-out within the planner deadline. No retries on a miss.
+	// Start the two dependent tree reads alongside the jobs inventory.
+	// Five slots fit the nine independent and chained reads into two waves
+	// at equal latency. All planners still share the six-read registry cap.
 	group, work := errgroup.WithContext(ctx)
-	group.SetLimit(3)
+	group.SetLimit(5)
 	var tc toolchain
 	group.Go(func() error {
 		var err error

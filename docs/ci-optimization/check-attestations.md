@@ -243,9 +243,63 @@ The [in-process registry](../../internal/attest/registry.go) accepts
 `Lookup(ctx, oidc, expected, maxAge)`. Both return verified envelope bytes
 or an error. Resolve can issue and store a missing statement after successful
 checks. This avoids starting another publisher job after auto-merge.
-The three-second context deadline covers OIDC, GitHub and storage. Up to
-three GitHub reads overlap per resolution. There are no retries. A production caller must
-also bound its own wait and fall back to fresh execution.
+The HTTP handler allows four seconds from entry for resolve or lookup,
+including body time, OIDC, GitHub and storage. Earlier caller deadlines win.
+A timeout returns an empty miss. Work blocked on a shared request, file sync
+or lock keeps its admission slot until it exits. Its diagnostic can arrive
+later and show a longer duration. The caller must bound its own wait and
+fall back to fresh execution. Relay allows five seconds including token
+acquisition and network time.
+
+[Shared GitHub reads](../../internal/attest/batch.go) have a separate
+four-second deadline starting when the batch begins. Joining a batch
+cannot extend its lifetime. Each HTTP request keeps its original deadline,
+so one slow upload cannot shorten another request’s wait. If the provider
+ignores cancellation at batch expiry, one worker keeps a slot until the
+provider returns. Other workers release their slots immediately. When all
+callers leave, the registry cancels and removes the batch. A later request
+starts fresh after cancellation, expiry or completion.
+
+Up to five GitHub reads overlap within one planner batch. The registry
+still limits all batches to six simultaneous evidence reads. The latest
+workflow history is fetched last. There are no retries. Independent staging
+files can flush together. Each write still requires free-space admission,
+a successful sync and a new reserve check before commit. Registry responses
+require a current connection, a live exact observation and a fresh verified
+receipt after storage.
+
+### December 26 timing evidence
+
+On [Relay #4891](https://github.com/relayphone/relay/pull/4891) the
+[PR run](https://github.com/relayphone/relay/actions/runs/52017469168)
+led to three sampled main resolutions under the old three-second deadline.
+
+| Check | Evidence | Storage | Total | Server outcome |
+| --- | ---: | ---: | ---: | --- |
+| unit-audio | 2723 ms | 228 ms | 2965 ms | Issued |
+| fallow | 2720 ms | 281 ms | 3015 ms | Deadline after storage |
+| tooling | 2726 ms | 280 ms | 3021 ms | Deadline during storage |
+
+No sample established a cause for unit or desktop. The logs do not
+separate individual GitHub calls or disk operations.
+
+A local HTTP experiment used the [sibling fixture](../../internal/attest/batch_test.go)
+with these three checks, an ephemeral issuer and a fresh local store for
+each batch. A Go overlay delayed session setup by 720 ms, each GitHub read
+by 500 ms and each staged sync by 100 ms. These are simulated delays.
+Three runs on [the previous version](https://github.com/layercompute/layercache/commit/44f74c26690f81fe7c3fdb59912e2cd8393d0b74)
+finished in 3026, 3025 and 3024 ms with six of nine receipts verified.
+The same experiment with overlapping reads and flushes finished in 2326,
+2325 and 2325 ms with nine of nine verified.
+After isolating caller deadlines, the same experiment took 2328, 2327
+and 2332 ms with nine of nine verified. A virtual clock test gives one
+caller two seconds and the other four. The first times out and the second
+finishes at 2.4 seconds using one inventory in either arrival order. The
+[flush test](../../internal/artifact/store_space_test.go) checks independent
+flushes and reserve rejection. Confirm live results with the next eligible
+planner and compare against fresh checks before claiming savings.
+
+### Reading resolver diagnostics
 
 For an opaque miss, operators can inspect `check_attestation_resolve` in
 the service log. The configured job name appears only after policy and

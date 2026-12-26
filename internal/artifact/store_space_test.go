@@ -359,3 +359,44 @@ func (writer spaceConsumingWriter) Write(bytes []byte) (int, error) {
 	writer.available.Add(-int64(len(bytes)))
 	return len(bytes), nil
 }
+
+type stagedSync func() error
+
+func (sync stagedSync) Sync() error { return sync() }
+
+func TestStagedFlushesOverlapAndRecheckReserve(t *testing.T) {
+	probes := 0
+	store := &Store{probeSpace: func(string) (filesystemSpace, error) {
+		probes++
+		return filesystemSpace{availableBytes: minimumFreeBytesFloor + 1 - int64(probes)}, nil
+	}}
+	started, release := make(chan struct{}, 3), make(chan struct{})
+	results := make(chan error, 3)
+	failure := errors.New("failed flush")
+	for _, err := range []error{nil, nil, failure} {
+		go func() {
+			results <- store.syncStaged(t.Context(), stagedSync(func() error {
+				started <- struct{}{}
+				<-release
+				return err
+			}))
+		}()
+	}
+	timeout := time.After(time.Second)
+	for range 3 {
+		select {
+		case <-started:
+		case <-timeout:
+			close(release)
+			t.Fatal("independent flushes serialized")
+		}
+	}
+	close(release)
+	count := map[error]int{}
+	for range 3 {
+		count[<-results]++
+	}
+	if probes != 2 || count[nil] != 1 || count[failure] != 1 || count[ErrMinFreeSpace] != 1 {
+		t.Fatal("each successful sync must pass a fresh reserve check", probes, count)
+	}
+}
