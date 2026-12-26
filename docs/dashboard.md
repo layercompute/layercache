@@ -22,6 +22,13 @@ Project pages have direct URLs:
 /teams/<encoded-team-id>/settings
 ```
 
+The hosted project dashboard requests the last 30 days of retained usage
+and execution inventory. Select **Last 24 hours** or **Last 7 days** for
+shorter ranges. Links with `?period=24h`, `?period=7d` or `?period=30d`
+open the corresponding view. The window can include gaps when reporting
+started recently or retained observations are incomplete. Changing the
+window leaves storage capacity, cost periods and proof lifetimes unchanged.
+
 IDs containing slashes are encoded as one URL segment. Reload, back and forward
 preserve the selected page. Changing the period fetches only that project's
 snapshot and retains navigation, focus, scroll position and the previous report
@@ -142,7 +149,7 @@ usable when proactive refresh fails, subject to the Team Cache's authorization.
 
 - Current logical artifact bytes, configured capacity, artifact and entry counts,
   backend and eviction policy come from each selected runtime's `/v1/status`.
-- Last-24-hours or last-seven-days hit outcomes, integration counts, and net
+- Selected-period hit outcomes, integration counts, and net
   estimated build time saved come from that runtime's `/v1/reports`.
 - Local and Team observations stay separate. They can overlap, so the dashboard
   does not sum them into a team-wide savings number. Team reports are the events

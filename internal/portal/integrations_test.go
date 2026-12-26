@@ -169,10 +169,10 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 	cfg.Pairings[0].Project, cfg.Pairings[0].Team = project.ID, team.ID
 	mustJoin(t, q.p.store, "1", team.ID, "2", "writer")
 	url := "/api/teams/" + team.ID + "/integrations"
-	body := func(action, version string, xcode, gradle bool) string {
-		return fmt.Sprintf(`{"project":%q,"revision":%q,"action":%q,"xcode":%t,"gradle":%t}`, project.ID, version, action, xcode, gradle)
+	body := func(action, version string) string {
+		return fmt.Sprintf(`{"project":%q,"revision":%q,"action":%q}`, project.ID, version, action)
 	}
-	connect := body("connect", "", false, false)
+	connect := body("connect", "")
 	requireStatus(t, q.request("GET", url, "", bob, nil), 403)
 	requireStatus(t, q.request("POST", url, connect, bob, nil), 403)
 	requireStatus(t, q.request("POST", url, connect, alice, map[string]string{"Origin": "https://other.invalid"}), 403)
@@ -199,6 +199,7 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 	if _, _, err := reader.BeginEvidence(t.Context()); err == nil {
 		t.Fatal("read before explicit connection")
 	}
+	cfg.Pairings[0].Project = "other" // Existing connection before operator pairing.
 	requireStatus(t, q.request("POST", url, connect, alice, nil), 204)
 	status := func() connection {
 		w := q.request("GET", url, "", alice, nil)
@@ -213,10 +214,10 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 		return rows[0]
 	}
 	c := status()
-	if c.InstallationID != 99 || c.AccountID != 55 || c.Revision == "" || c.Xcode || c.Gradle {
+	if c.InstallationID != 99 || c.AccountID != 55 || c.Revision == "" {
 		t.Fatal("incorrect initial settings")
 	}
-	requireStatus(t, q.request("POST", url, body("verify", c.Revision, false, false), alice, nil), 204)
+	requireStatus(t, q.request("POST", url, body("verify", c.Revision), alice, nil), 204)
 	api.failure = "changed installation"
 	if _, _, err := reader.BeginEvidence(t.Context()); err == nil {
 		t.Fatal("accepted changed installation")
@@ -247,10 +248,14 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 	}
 	issue(x, "invalid", 401)
 	issue(x, fixtureFleetSecret, 403)
-	requireStatus(t, q.request("POST", url, body("builds", c.Revision, true, false), alice, nil), 204)
 	issue(g, fixtureFleetSecret, 403)
-	requireStatus(t, q.request("POST", url, body("builds", c.Revision, true, true), alice, nil), 409)
-	requireStatus(t, q.request("POST", url, body("builds", status().Revision, true, true), alice, nil), 204)
+	cfg.Pairings[0].Project = project.ID
+	w := q.request("GET", url, "", alice, nil)
+	if status().Revision != c.Revision || !strings.Contains(w.Body.String(), `"pairedFleetProjectId":"ios-qa"`) {
+		t.Fatal("late pairing required a settings change")
+	}
+	requireStatus(t, q.request("POST", url, body("builds", c.Revision), alice, nil), 400)
+	requireStatus(t, q.request("POST", url, body("disconnect", "stale"), alice, nil), 409)
 	for _, change := range []func(*fleetRequest){
 		func(in *fleetRequest) { in.RepositoryID = "124" }, func(in *fleetRequest) { in.FleetProject = "other" },
 		func(in *fleetRequest) { in.Repository = "acme/other" }, func(in *fleetRequest) { in.Tree = strings.Repeat("d", 40) },
@@ -318,7 +323,7 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 		t.Fatal("unexpected API host")
 	}
 	api.failure = "offline"
-	requireStatus(t, q.request("POST", url, body("disconnect", status().Revision, false, false), alice, nil), 204)
+	requireStatus(t, q.request("POST", url, body("disconnect", status().Revision), alice, nil), 204)
 	for path, token := range map[string]grant{xp: xg, gp: gg} {
 		if get("GET", path, token).Code < 400 {
 			t.Fatal("grant survived disconnect")
@@ -329,7 +334,13 @@ func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 	}
 	api.failure = ""
 	requireStatus(t, q.request("POST", url, connect, alice, nil), 204)
-	requireStatus(t, q.request("POST", url, body("builds", status().Revision, true, true), alice, nil), 204)
+	issue(x, fixtureFleetSecret, 200)
+	issue(g, fixtureFleetSecret, 200)
+	cfg.Pairings[0].FleetProject = "other"
+	retargeted := x
+	retargeted.FleetProject = "other"
+	issue(retargeted, fixtureFleetSecret, 403)
+	cfg.Pairings[0].FleetProject = "ios-qa"
 	if get("GET", xp, xg).Code < 400 {
 		t.Fatal("old grant revived")
 	}
@@ -345,7 +356,7 @@ func TestAppConnectionsAreIndependentAcrossTeams(t *testing.T) {
 		body := fmt.Sprintf(`{"project":%q,"action":"connect"}`, project.ID)
 		requireStatus(t, q.request("POST", "/api/teams/"+team.ID+"/integrations", body, alice, nil), 204)
 		c, err := q.p.store.connection(t.Context(), project.ID)
-		if err != nil || c.Team != team.ID || c.Xcode || c.Gradle {
+		if err != nil || c.Team != team.ID {
 			t.Fatal("missing or incorrect team connection", err)
 		}
 		return c
