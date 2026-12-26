@@ -65,6 +65,8 @@ Open **Install or configure on GitHub**. Pick the repository owner and
 connect** on the exact project. Repeat only for projects you intend to use.
 A personal GitHub owner can install for a repository connected to a Team
 Cache. Personal Cache and Public Cache are outside this flow.
+Two teams can connect the same repository independently. Each project has
+its own settings, grant revision and cache namespace.
 
 The portal verifies the signed-in administrator's numeric GitHub ID and
 login against current repository admin permission. Password sessions remain
@@ -122,6 +124,8 @@ Never send the service credential to a build or log grant bodies.
 - `xcode` uses `xcr-derived-data-v1` and a request `key` of
   `xcr-derived-v1/<64 lowercase hex>`. Use the returned `nativeKey` at
   `/v8/artifacts/{nativeKey}` with the grant Bearer for HEAD, GET or PUT.
+  Fleet downloads always pass through the gateway, even when direct
+  transfers or Turbo redirects are enabled for other clients.
   Check content length and `x-layercache-digest` before using the archive.
 - `gradle` omits `key` and uses `layerfleet-gradle-v1-<64 lowercase hex>`.
   Supply the grant as the Basic password for username `layercache` at

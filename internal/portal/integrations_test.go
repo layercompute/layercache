@@ -305,3 +305,30 @@ func TestAppConnectionAndFleetGrants(t *testing.T) {
 		t.Fatal("old grant revived")
 	}
 }
+
+func TestAppConnectionsAreIndependentAcrossTeams(t *testing.T) {
+	app, _ := appForTest(t)
+	q := newPortalQA(t, func(c *Config) { c.App = app })
+	alice := q.login("alice")
+	connect := func(name string) connection {
+		team := q.team(alice, name)
+		project := q.project(alice, team, "acme/alpha")
+		body := fmt.Sprintf(`{"project":%q,"action":"connect"}`, project.ID)
+		requireStatus(t, q.request("POST", "/api/teams/"+team.ID+"/integrations", body, alice, nil), 204)
+		c, err := q.p.store.connection(t.Context(), project.ID)
+		if err != nil || c.Team != team.ID || c.Xcode || c.Gradle {
+			t.Fatal("missing or incorrect team connection", err)
+		}
+		return c
+	}
+	first, second := connect("First team"), connect("Second team")
+	if first.Binding != second.Binding || first.RepositoryID != second.RepositoryID || first.Revision == second.Revision {
+		t.Fatal("expected independent connections to the same installation and repository")
+	}
+	body := fmt.Sprintf(`{"project":%q,"action":"disconnect","revision":%q}`, first.Project, first.Revision)
+	requireStatus(t, q.request("POST", "/api/teams/"+second.Team+"/integrations", body, alice, nil), 403)
+	requireStatus(t, q.request("POST", "/api/teams/"+first.Team+"/integrations", body, alice, nil), 204)
+	if c, err := q.p.store.connection(t.Context(), second.Project); err != nil || c != second {
+		t.Fatal("disconnect changed the other team")
+	}
+}

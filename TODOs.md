@@ -59,6 +59,14 @@ records the proposal; implementation and actual-device savings remain open.
   build timing remain outstanding. Keep all project connections and build
   opt-ins off until separately selected.
 
+  [PR #150 review](https://github.com/layercompute/layercache/pull/150)
+  reproduced a second team's connection conflict and two direct download
+  paths that could outlive a Fleet disconnect. [Independent project
+  connections](internal/portal/integrations_test.go) now pass on SQLite.
+  [Proxied Xcode reads](internal/server/direct_transfer_test.go) passed
+  against disposable PostgreSQL and MinIO with both direct modes enabled.
+  Ordinary clients retained direct descriptors and Turbo redirects.
+
   Owner: LayerCache CI integrations with adopting CI owners. A hosted pilot
   verified an exact remote result before scheduling Chromium and ran the same
   case inventory when the cache was unavailable. The

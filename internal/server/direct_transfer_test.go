@@ -36,7 +36,7 @@ type directGateway struct {
 	requests []string
 }
 
-func newDirectGateway(t *testing.T, direct config.DirectTransfer) *directGateway {
+func directGatewayConfig(t *testing.T, direct config.DirectTransfer) config.Config {
 	t.Helper()
 	if os.Getenv("LAYER_CACHE_QA_POSTGRES_URL") == "" || os.Getenv("LAYER_CACHE_QA_S3_ENDPOINT") == "" ||
 		os.Getenv("AWS_ACCESS_KEY_ID") == "" || os.Getenv("AWS_SECRET_ACCESS_KEY") == "" {
@@ -55,6 +55,12 @@ func newDirectGateway(t *testing.T, direct config.DirectTransfer) *directGateway
 	cfg.CloudS3AccessKey, cfg.CloudS3SecretKey = os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")
 	cfg.TeamMembers = map[string]string{"alice": "reader"}
 	cfg.DirectTransfer = direct
+	return cfg
+}
+
+func newDirectGateway(t *testing.T, direct config.DirectTransfer) *directGateway {
+	t.Helper()
+	cfg := directGatewayConfig(t, direct)
 	instance, err := server.New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -604,5 +610,57 @@ func TestTurboRedirectStaysOffWithoutItsSwitch(t *testing.T) {
 				t.Fatalf("GET = %d, %d bytes, Vary %q", response.StatusCode, len(body), response.Header.Values("Vary"))
 			}
 		})
+	}
+}
+
+func TestHostedFleetXcodeReadsStayProxied(t *testing.T) {
+	cfg := directGatewayConfig(t, config.DirectTransfer{Read: true, TurboRedirect: true, MaxURLSeconds: 60})
+	cfg.CompatibilityID = "xcr-derived-data-v1"
+	live := true
+	gateway, err := server.NewProjectGateway(t.Context(), server.ProjectGatewayConfig{
+		Origin: "https://cache.example", Projects: map[string]config.Config{"mobile": cfg},
+		FleetCurrent: func(context.Context, access.Claims) bool { return live },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gateway.Close()
+	key, err := access.SnapshotNativeKey(cfg.ProjectID, cfg.CompatibilityID, "xcr-derived-v1/"+strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token, err := access.MintCapabilityToken(cfg.LocalToken, access.Claims{
+		Project: cfg.ProjectID, RepositoryID: "123", SourceCommit: strings.Repeat("b", 40), Subject: "layerfleet:mobile",
+		RunID: "b12345", Integration: "turbo", Compatibility: cfg.CompatibilityID,
+		Fleet: &access.FleetScope{NativeKey: key, Revision: "version1"}, Capabilities: []access.Capability{access.CapabilityWrite},
+		ExpiresAt: now.Add(10 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "xcode archive"
+	request := func(method string, headers http.Header) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/v8/artifacts/"+key, strings.NewReader(payload))
+		req.Header = headers.Clone()
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, req)
+		return w
+	}
+	if w := request(http.MethodPut, http.Header{}); w.Code != 200 {
+		t.Fatalf("seed returned %d", w.Code)
+	}
+	for name, headers := range map[string]http.Header{"direct descriptor": optIn, "Turbo redirect": stockTurbo} {
+		w := request(http.MethodGet, headers)
+		if w.Code != 200 || w.Header().Get("Location") != "" || directtransfer.IsDescriptor(w.Header()) || w.Body.String() != payload {
+			t.Errorf("%s returned %d instead of proxied bytes", name, w.Code)
+		}
+	}
+	live = false
+	for _, headers := range []http.Header{optIn, stockTurbo} {
+		if w := request(http.MethodGet, headers); w.Code < 400 || w.Header().Get("Location") != "" || directtransfer.IsDescriptor(w.Header()) {
+			t.Fatal("read survived disconnect")
+		}
 	}
 }
