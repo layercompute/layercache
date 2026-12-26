@@ -388,6 +388,8 @@ try{
   await expect(page.locator('.connections')).toContainText('read-only');
   await page.getByRole('button',{name:'Register on GitHub'}).click();
   await expect(page.getByRole('link',{name:/Install or configure/})).toHaveAttribute('href','https://github.com/apps/fixture/installations/new');
+  await expect(page.locator('.connections')).toContainText('With “All repositories”, you still connect each project separately.');
+  await expect(page.locator('.connections')).toContainText('read-only access to one repository at a time');
   await page.getByRole('button',{name:'Verify & connect'}).click();
   const xcode=page.getByRole('button',{name:'Xcode cache for example/phone-app'});
   const gradle=page.getByRole('button',{name:'Gradle cache for example/phone-app'});

@@ -22,7 +22,34 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
-- [ ] **Use the registered GitHub App for operator dashboard sign-in.**
+- [ ] **Pair Relay with LayerFleet for opt-in build caching.**
+  December 26, LayerCache and Fleet control plane owners. Production has
+  the verified Relay connection, with both build switches off. Check the
+  [pairing](internal/portal/fleet.go) on both sides, preserve the signer and
+  imports, coordinate the two-hour observation window, and verify default
+  denial before separately qualifying Xcode and Gradle. [Operator guide](docs/github-app.md#optional-layerfleet-build-access).
+
+- [ ] **Allow existing GitHub installations covering all repositories.**
+  December 26, LayerCache portal owner. [Verify the grant](internal/githubapp/app.go)
+  for exactly one read-only repository on every use. Require administrator
+  verification and explicit per-project connection for both installation
+  choices. [Regression coverage](internal/portal/integrations_test.go) checks
+  both choices, scoped reads, rejected broad tokens and disconnect. Portal,
+  CLI, attestation and focused race tests passed. Each of Chromium, Firefox
+  and WebKit passed the 35 project UI checks. Complete after deployment and a live scoped read with an existing all-repository
+  installation. Leave Relay's selected installation unchanged.
+
+- [x] **Connect the selected Relay repository with the registered App.**
+  December 26, LayerCache portal owner. The [deployed client](https://github.com/layercompute/layercache/blob/bde8d3d569fca6906033c8dbc6742ae2155629e7/internal/githubapp/app.go)
+  rejected the installation's all-repositories selection before checking
+  the administrator. After the operator selected Relay, GitHub returned
+  200 for the installation, 201 for one read-only repository and 200 for
+  administrator verification. LayerCache saved the connection. The
+  [check reader](internal/portal/integrations.go) read an Actions run for
+  the pinned repository and confirmed the binding still matched. This
+  verifies read access only. Signed check reuse remains unqualified.
+
+- [x] **Use the registered GitHub App for operator dashboard sign-in.**
   December 26, LayerCache portal owner. [PR #150](https://github.com/layercompute/layercache/pull/150)
   shipped as `c50bedf` with registration pending. [PR #151](https://github.com/layercompute/layercache/pull/151)
   adds [passwordless first setup](internal/portal/bootstrap.go) with the
@@ -35,8 +62,9 @@ records the proposal; implementation and actual-device savings remain open.
   scope and [rollback](docs/github-app.md#operator-dashboard-sign-in).
   Local portal, CLI, identity, attestation and focused race tests passed.
   Chromium passed 35 browser and eight lifecycle checks. Chromium, Firefox
-  and WebKit each passed 35 project UI checks. Complete after deployment,
-  operator registration and successful return to the imported team settings.
+  and WebKit each passed 35 project UI checks. Deployed [the reviewed merge](https://github.com/layercompute/layercache/commit/bde8d3d569fca6906033c8dbc6742ae2155629e7).
+  The operator registered the App and reached team settings. The live
+  portal reported GitHub sign-in enabled and one saved registration.
 
 - [ ] **Qualify shared Metro transforms under concurrent mobile development.**
   Owner: LayerCache with the Mirae and Relay app owners. Let Linux worktrees
@@ -71,9 +99,9 @@ records the proposal; implementation and actual-device savings remain open.
   disconnect](internal/portal/integrations_test.go). The [settings fixture](qa/cloud/project-ux.ts)
   passed 34 checks in each of Chromium, Firefox and WebKit. The full Go suite
   passed. Follow the [rollout guide](docs/github-app.md) for the operator
-  step. Live App registration, a signed observation-only lookup and paired
-  build timing remain outstanding. Keep all project connections and build
-  opt-ins off until separately selected.
+  step. Live registration and Relay connection succeeded. A signed
+  observation-only lookup and paired build timing remain outstanding.
+  Keep each build integration off until separately selected.
 
   [PR #150 review](https://github.com/layercompute/layercache/pull/150)
   reproduced a second team's connection conflict and two direct download

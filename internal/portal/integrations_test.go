@@ -23,10 +23,11 @@ import (
 )
 
 type appFixture struct {
-	t       *testing.T
-	key     *rsa.PrivateKey
-	failure string
-	calls   int
+	t               *testing.T
+	key             *rsa.PrivateKey
+	failure         string
+	allRepositories bool
+	calls           int
 }
 
 const appPermissions = `{"actions":"read","pull_requests":"read","contents":"read","metadata":"read"}`
@@ -74,6 +75,11 @@ func (f *appFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch path {
 	case "/repos/acme/alpha/installation":
 		data := `{"id":99,"app_id":71,"app_slug":"cache-test","account":{"id":55,"login":"acme","type":"Organization"},"suspended_at":null,"repository_selection":"selected","permissions":` + appPermissions + `}`
+		if f.failure == "unknown selection" {
+			data = strings.Replace(data, "selected", "unknown", 1)
+		} else if f.allRepositories {
+			data = strings.Replace(data, "selected", "all", 1)
+		}
 		switch f.failure {
 		case "personal":
 			data = strings.Replace(data, "Organization", "User", 1)
@@ -89,8 +95,6 @@ func (f *appFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 			return response(503, "")
 		case "suspended":
 			data = strings.Replace(data, "null", `"2026"`, 1)
-		case "all":
-			data = strings.Replace(data, "selected", "all", 1)
 		case "wrong app":
 			data = strings.Replace(data, "71", "72", 1)
 		case "different account":
@@ -117,6 +121,10 @@ func (f *appFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		data := fmt.Sprintf(`{"token":"fixture-installation-token","expires_at":%q,"permissions":%s,"repository_selection":"selected","repositories":[{"id":%d,"full_name":"acme/alpha","owner":{"id":%d,"login":"acme"}}]}`, expiry.Format(time.RFC3339), appPermissions, repoID, ownerID)
 		switch f.failure {
+		case "all token":
+			data = strings.Replace(data, "selected", "all", 1)
+		case "missing token selection":
+			data = strings.Replace(data, `"repository_selection":"selected",`, "", 1)
 		case "extra repo":
 			data = strings.Replace(data, "[{", `[{}, {`, 1)
 		case "token scope":
@@ -142,7 +150,16 @@ func (f *appFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestAppConnectionAndFleetGrants(t *testing.T) {
+	for _, selection := range []string{"selected", "all"} {
+		t.Run(selection, func(t *testing.T) {
+			testAppConnectionAndFleetGrants(t, selection)
+		})
+	}
+}
+
+func testAppConnectionAndFleetGrants(t *testing.T, selection string) {
 	app, api := appForTest(t)
+	api.allRepositories = selection == "all"
 	digest := sha256.Sum256([]byte(fixtureFleetSecret))
 	cfg := &FleetConfig{CredentialSHA256: hex.EncodeToString(digest[:]), Pairings: []FleetPair{{Team: "team-example", Project: "example", RepositoryID: "123", FleetProject: "ios-qa"}}}
 	q := newPortalQA(t, func(c *Config) { c.App = app; c.Fleet = cfg })
@@ -163,9 +180,16 @@ func TestAppConnectionAndFleetGrants(t *testing.T) {
 	if api.calls != 0 {
 		t.Fatal("unprivileged installation lookup")
 	}
-	for _, bad := range []string{"unsupported", "wrong login", "wrong owner", "moved", "uninstalled", "offline", "suspended", "all", "wrong app", "different account", "write", "wrong repo", "extra repo", "token scope", "expired", "reader", "renamed"} {
+	for _, bad := range []string{"unsupported", "wrong login", "wrong owner", "moved", "uninstalled", "offline", "suspended", "unknown selection", "all token", "missing token selection", "wrong app", "different account", "write", "wrong repo", "extra repo", "token scope", "expired", "reader", "renamed"} {
 		api.failure = bad
+		before := api.calls
 		w := q.request("POST", url, connect, alice, nil)
+		if bad == "all token" || bad == "missing token selection" || bad == "extra repo" || bad == "token scope" {
+			requireStatus(t, w, http.StatusForbidden)
+			if api.calls != before+2 || !strings.Contains(w.Body.String(), "read-only access limited to acme/alpha") {
+				t.Fatal("expected scoped token refusal before collaborator lookup")
+			}
+		}
 		if w.Code < 400 || strings.Contains(w.Body.String(), "fixture-installation-token") {
 			t.Fatal("invalid connection accepted", bad)
 		}
