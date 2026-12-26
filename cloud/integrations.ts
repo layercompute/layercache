@@ -6,7 +6,27 @@ type Connection = {
   installationId: number; accountId: number; fleetProjectId?: string;
   repositoryMoved?: boolean; checkReader?: boolean; pairedFleetProjectId?: string; xcode: boolean; gradle: boolean;
 };
-type Settings = {installUrl: string; registrationOrganization?: string; projects: Connection[]};
+type Settings = {installUrl: string; registrationOrganization?: string; registrationLogin?: boolean; projects: Connection[]};
+
+export async function registerApp(parent: HTMLElement, api: API, path: string) {
+  const setup = await api<{action: string; manifest: object} | {resume: true}>(path, 'POST');
+  if (!parent.isConnected) return;
+  if ('resume' in setup) {
+    location.assign('/auth/github');
+    return;
+  }
+  const form = el('form');
+  form.method = 'POST';
+  form.action = setup.action;
+  const field = el('input');
+  field.type = 'hidden';
+  field.name = 'manifest';
+  field.value = JSON.stringify(setup.manifest);
+  form.append(field);
+  parent.append(form);
+  form.submit();
+  form.remove();
+}
 
 export function integrations(team: string, api: API): HTMLElement {
   const section = panel('GitHub App & LayerFleet', 'Select repositories on GitHub, then verify each project here. Connecting a repository leaves both build caches off.');
@@ -50,22 +70,10 @@ export function integrations(team: string, api: API): HTMLElement {
       content.append(
         el('strong', 'Register a GitHub App for ' + org),
         el('p', 'GitHub requires “Any account” visibility for installations across organizations and personal accounts. Access is read-only for Actions, Contents, Pull requests and Metadata. Choose individual repositories after registration.', 'muted'),
-        el('p', 'GitHub sends the private key directly to LayerCache. Registration leaves every project disconnected.', 'muted'),
-        action('Register on GitHub', async () => {
-          const setup = await api<{action: string; manifest: object}>(url + '/manifest', 'POST');
-          if (!section.isConnected) return;
-          const form = el('form');
-          form.method = 'POST';
-          form.action = setup.action;
-          const field = el('input');
-          field.type = 'hidden';
-          field.name = 'manifest';
-          field.value = JSON.stringify(setup.manifest);
-          form.append(field);
-          section.append(form);
-          form.submit();
-          form.remove();
-        }, 'primary'),
+        el('p', data.registrationLogin
+          ? 'Authorize the App with your original GitHub account to finish setup. You can then use Continue with GitHub. All projects stay disconnected.'
+          : 'GitHub sends the private key directly to LayerCache. Registration leaves every project disconnected.', 'muted'),
+        action('Register on GitHub', () => registerApp(section, api, url + '/manifest'), 'primary'),
       );
     } else {
       content.append(el('p', 'Ask your operator to register the GitHub App and configure the server key. Existing cache access stays unchanged.', 'muted'));

@@ -106,12 +106,17 @@ func (f *appFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil || req.Method != "POST" || string(b) != `{"permissions":{"actions":"read","contents":"read","pull_requests":"read"},"repository_ids":[123]}` {
 			f.t.Fatal("token scope was not limited to this repository and three reads")
 		}
-		data := fmt.Sprintf(`{"token":"fixture-installation-token","expires_at":%q,"permissions":%s,"repository_selection":"selected","repositories":[{"id":123,"full_name":"acme/alpha","owner":{"id":55,"login":"acme"}}]}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), appPermissions)
+		// Keep the owner ID in the timestamp too, so a change to the wrong field fails this test.
+		expiry := time.Now().UTC().Add(time.Hour).Truncate(time.Minute).Add(55 * time.Second)
+		repoID, ownerID := 123, 55
 		switch f.failure {
 		case "wrong owner":
-			data = strings.Replace(data, "55", "56", 1)
+			ownerID = 56
 		case "wrong repo":
-			data = strings.Replace(data, "123", "124", 1)
+			repoID = 124
+		}
+		data := fmt.Sprintf(`{"token":"fixture-installation-token","expires_at":%q,"permissions":%s,"repository_selection":"selected","repositories":[{"id":%d,"full_name":"acme/alpha","owner":{"id":%d,"login":"acme"}}]}`, expiry.Format(time.RFC3339), appPermissions, repoID, ownerID)
+		switch f.failure {
 		case "extra repo":
 			data = strings.Replace(data, "[{", `[{}, {`, 1)
 		case "token scope":

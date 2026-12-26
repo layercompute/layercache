@@ -10,7 +10,9 @@ in place.
 
 In the protected `serve-cloud` configuration, set the organization login,
 numeric GitHub organization ID, imported team ID and its owner's numeric
-GitHub user ID. These examples use synthetic coordinates.
+GitHub user ID. The example uses synthetic coordinates and opts into
+[operator dashboard sign-in](#operator-dashboard-sign-in). Omit
+`dashboardLogin` for installation reads alone.
 
 ```json
 {
@@ -18,32 +20,47 @@ GitHub user ID. These examples use synthetic coordinates.
     "organization": "example",
     "organizationId": 456,
     "operatorUserId": "123",
-    "teamId": "operator-example"
+    "teamId": "operator-example",
+    "dashboardLogin": true
   }
 }
 ```
 
-1. On the HTTPS portal, sign in as the configured operator. Complete any
-   required initial password change. Open **Account & team → GitHub App &
-   LayerFleet → Register on GitHub**. Check the organization before continuing.
+1. With dashboard login enabled and no separate OAuth App, open the HTTPS
+   portal while signed out. Choose **Set up with GitHub**. Check the
+   organization name. This requires no LayerCache password. For installation
+   reads alone, sign in as the configured operator and open **Account & team
+   → GitHub App & LayerFleet → Register on GitHub**.
 2. On GitHub, confirm **Any account** visibility. This allows other
    organizations and individual accounts to install the App. The requested
    repository permissions are read-only Actions, Contents and Pull requests
    plus GitHub's automatic Metadata read. There are no event subscriptions.
-3. Choose **Create GitHub App**. GitHub returns to the portal in the same
-   browser. The portal exchanges the temporary code with GitHub and returns
-   to team settings. Never paste the key or a conversion URL into chat.
+3. Choose **Create GitHub App**. Stay in the same browser. With dashboard
+   login enabled, authorize this same App with the original GitHub account.
+   LayerCache verifies the identity and current imported team admin role
+   before saving the App and opening team settings. No installation, pasted
+   code or credential transfer is needed.
 
 The [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
-requires the configured user and a current admin role on the imported team.
-The start request checks origin and CSRF. A random state is bound to the
-session for ten minutes. Starting again or restarting the process invalidates
-the previous flow. Route both requests to the same portal instance. Keep
-query strings for `/auth/github-app/` out of proxy logs.
+starts with a same-origin JSON POST. A random single-use state binds the
+GitHub return to a secure browser cookie for ten minutes. The signed-in
+settings route additionally checks the session and CSRF token. With GitHub
+sign-in enabled, both entry points require the same GitHub identity check.
+Keep query strings for `/auth/github-app/` and `/auth/callback` out of logs.
+
+After manifest conversion the portal holds up to 16 pending Apps in memory.
+Return to the same portal instance within ten minutes and choose **Finish
+GitHub sign-in** to retry authorization without creating another App. A
+different browser cannot claim a pending registration. Expiration or a
+restart discards pending credentials. If GitHub already created the App,
+check the organization's App list before starting over. LayerCache cannot
+recover an expired conversion or remove a GitHub App.
 
 The server checks the organization ID, login, homepage, permissions and
 events before saving the App ID, slug and key as one authenticated encrypted
-record in `lc_portal_app`. It discards the OAuth client and webhook secrets.
+record in `lc_portal_app`. When dashboard login is enabled at registration,
+the same encrypted record holds the OAuth client ID and secret. The portal
+discards the webhook secret.
 The record uses the existing portal encryption key with separate associated
 data bound to origin and organization. Keep the protected session key and a
 consistent database backup available for recovery. Changing the key or
@@ -57,6 +74,36 @@ For an existing App, use `githubApp` instead of `githubAppSetup`, with numeric
 be an owner-only regular file with one link, owned by the service user,
 at least 2048 bits and at most 32 KiB. Restart after rotation. The server
 never uses a developer CLI session or workflow credential for App reads.
+
+## Operator dashboard sign-in
+
+Set `githubAppSetup.dashboardLogin` to `true` **before** registering the
+App. The manifest adds `https://YOUR_HOST/auth/callback` separately from
+the registration return URL. Installation does not request user authorization.
+After setup, choose **Continue with GitHub** to return to the existing team.
+An optional password account remains available under **Sign in with a password**.
+Keep an alternative sign-in method configured before disabling App login.
+
+The [GitHub App web flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
+uses single-use state, S256 PKCE and no OAuth scopes. GitHub receives the
+client ID on the authorization redirect. Only the server exchanges the
+code with the client secret. It uses the user token once to verify GitHub
+identity, then discards it. Sign-in requires the configured owner's numeric
+ID and login plus live imported team membership. Sessions only see that
+team's configured projects within the current role. They cannot create
+teams, add projects, change enrollment or change the password.
+
+To turn off App login, set `githubAppSetup.dashboardLogin` to `false` and
+restart the portal. This hides the option and rejects App login sessions
+while disabled. Password sign-in, installation reads and check observation
+continue. Re-enable with `true` and restart. Keep the encrypted registration
+record intact. Registrations without stored client credentials keep providing
+installation reads and do not offer dashboard sign-in.
+
+The public `githubAppLogin` flag reports browser readiness. The separate
+`githubClientId` remains reserved for the existing OAuth App and CLI device
+flow. An explicitly configured OAuth App retains precedence. The dashboard
+App provider requires GitHub's standard authorization, token and API origins.
 
 ## Connect or disconnect a project
 

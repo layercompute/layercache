@@ -65,7 +65,7 @@ function snapshot(period:string){
  if(operationReportsUnavailable){report.operationReportsUnavailable=true;delete report.operationReports;}
  return data;
 }
-let appRegistered=false;
+let appRegistered=false,appPending=false;
 const connection={project:'phone',repository:'example/phone-app',repositoryId:'123',pairedFleetProjectId:'mobile',revision:'',installationId:99,accountId:55,xcode:false,gradle:false};
 const server=createServer(async(request,response)=>{
  const url=new URL(request.url!,origin||'http://fixture');if(request.method!=='GET')mutations.push({method:request.method!,path:url.pathname});
@@ -75,7 +75,11 @@ const server=createServer(async(request,response)=>{
  if(url.pathname==='/api/logout'&&request.method==='POST'){signedIn=false;json(response,undefined,204);return;}
  if(url.pathname==='/auth/password'&&request.method==='POST'){let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);assert.equal(body.email,'alternate@example.com');assert.equal(body.password,'synthetic-password');alternateAccount=true;signedIn=true;json(response,undefined,204);return;}
  if(url.pathname==='/api/session'){if(!signedIn){json(response,{error:'Unauthorized'},401);return;}json(response,{user:alternateAccount?{id:'second-fixture',login:'alternate-user'}:{id:'fixture',login:'ux-user'},csrfToken:'synthetic-csrf',cloudOrigin:origin,authMethod:'password',passwordChangeRequired:false,canChangePassword:true,canManageGitHub:false,canCreateTeam:false,teams:alternateAccount?[{id:'alternate-team',name:'Another team',role:'reader',kind:'team',operatorManaged:true}]:[{id:'engineering',name:'Engineering',role:'admin',kind:'team',operatorManaged:true}],projects:alternateAccount?[{id:'alternate',teamId:'alternate-team',name:'Another project',repository:'example/alternate',role:'reader',operatorManaged:true}]:projects,invitations:[]});return;}
- if(url.pathname==='/api/public-config'){json(response,{githubClientId:'',passwordLogin:true});return;}
+ if(url.pathname==='/api/public-config'){json(response,{githubClientId:'',githubAppLogin:appRegistered,githubAppSetup:appRegistered?undefined:"example",githubAppPending:appPending,passwordLogin:true});return;}
+ if(url.pathname==='/auth/github-app/setup'){
+  assert.equal(request.method,'POST');assert.equal(request.headers.origin,origin);assert.equal(request.headers['content-type'],'application/json');
+  json(response,{action:origin+'/fixture-registration?state=fixture',manifest:{public:true,name:'Fixture'}});return;
+ }
  if(url.pathname==='/api/teams/engineering/integrations/manifest'){
   assert.equal(request.method,'POST');assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');
   json(response,{action:origin+'/fixture-registration?state=fixture',manifest:{public:true,name:'Fixture'}});return;
@@ -84,11 +88,11 @@ const server=createServer(async(request,response)=>{
   assert.equal(request.method,'POST');assert.equal(url.searchParams.get('state'),'fixture');
   let raw='';for await(const chunk of request)raw+=chunk;
   assert.deepEqual(JSON.parse(new URLSearchParams(raw).get('manifest')!),{public:true,name:'Fixture'});
-  appRegistered=true;response.writeHead(303,{Location:'/teams/engineering/settings'});response.end();return;
+  appRegistered=true;signedIn=true;response.writeHead(303,{Location:'/teams/engineering/settings'});response.end();return;
  }
  if(url.pathname==='/api/teams/engineering/integrations'){
   if(request.method==='GET'){
-   json(response,{registrationOrganization:appRegistered?'':'example',installUrl:appRegistered?'https://github.com/apps/fixture/installations/new':'',projects:[connection]});return;
+   json(response,{registrationOrganization:appRegistered?'':'example',registrationLogin:true,installUrl:appRegistered?'https://github.com/apps/fixture/installations/new':'',projects:[connection]});return;
   }
   assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');let raw='';for await(const chunk of request)raw+=chunk;
   const input=JSON.parse(raw);assert.equal(input.project,connection.project);assert.equal(input.revision,connection.revision);
@@ -360,10 +364,27 @@ try{
   const capacity=page.getByRole('region',{name:'Cache capacity',exact:true});await capacity.getByText('An administrator can adjust this limit.',{exact:true}).waitFor();
   assert.equal(await capacity.getByRole('button',{name:'Save cache limit',exact:true}).count(),0);capacityCanChange=true;
  });
+ await check('GitHub-first setup and retry need no password',async()=>{
+  signedIn=false;appPending=true;
+  await page.goto(origin);
+  await expect(page.getByRole('link',{name:'Finish GitHub sign-in'})).toHaveAttribute('href','/auth/github');
+  await expect(page.getByRole('button',{name:'Set up with GitHub'})).toHaveCount(0);
+  appPending=false;
+  await page.reload();
+  const setup=page.getByRole('button',{name:'Set up with GitHub'});
+  await expect(setup).toBeVisible();
+  await expect(page.getByLabel('Password',{exact:true})).toBeHidden();
+  await expect(page.locator('.welcome')).toContainText('for example on GitHub');
+  await setup.click();
+  await expect(page.getByRole('link',{name:/Install or configure/})).toBeVisible();
+  assert.equal(new URL(page.url()).pathname,'/teams/engineering/settings');
+  appRegistered=false;
+ });
  await check('operator registration and independent project build controls',async()=>{
   await page.goto(origin+'/teams/engineering/settings');
   await expect(page.getByRole('button',{name:'Register on GitHub'})).toBeVisible();
   await expect(page.locator('.connections')).toContainText('Any account');
+  await expect(page.locator('.connections')).toContainText('Continue with GitHub');
   await expect(page.locator('.connections')).toContainText('read-only');
   await page.getByRole('button',{name:'Register on GitHub'}).click();
   await expect(page.getByRole('link',{name:/Install or configure/})).toHaveAttribute('href','https://github.com/apps/fixture/installations/new');
@@ -399,7 +420,8 @@ try{
  });
  await check('signing out clears the project route before a different account signs in',async()=>{
   assert.equal(new URL(page.url()).pathname,'/projects/phone/overview');
-  await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByRole('heading',{name:'Email and password',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByText('Sign in with a password',{exact:true}).click();await page.getByRole('heading',{name:'Email and password',exact:true}).waitFor();
+  await expect(page.getByRole('link',{name:'Continue with GitHub'})).toHaveAttribute('href','/auth/github');
   assert.equal(new URL(page.url()).pathname,'/');assert.equal(await page.getByRole('button',{name:'Phone App',exact:true}).count(),0);
   await page.getByLabel('Email',{exact:true}).fill('alternate@example.com');await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();await summary().waitFor();

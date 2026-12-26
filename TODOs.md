@@ -22,6 +22,22 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Use the registered GitHub App for operator dashboard sign-in.**
+  December 26, LayerCache portal owner. [PR #150](https://github.com/layercompute/layercache/pull/150)
+  shipped as `c50bedf` with registration pending. [PR #151](https://github.com/layercompute/layercache/pull/151)
+  adds [passwordless first setup](internal/portal/bootstrap.go) with the
+  original GitHub identity, current team admin verification and optional
+  password fallback. CLI login and CI observation remain unchanged.
+  The [operator sign-in test](internal/portal/registration_test.go) covers
+  separate browser attempts, cancellation and retry, expired credentials,
+  renamed GitHub accounts, stale shared profiles,
+  [encrypted registration](internal/portal/registration.go), PKCE, project
+  scope and [rollback](docs/github-app.md#operator-dashboard-sign-in).
+  Local portal, CLI, identity, attestation and focused race tests passed.
+  Chromium passed 35 browser and eight lifecycle checks. Chromium, Firefox
+  and WebKit each passed 35 project UI checks. Complete after deployment,
+  operator registration and successful return to the imported team settings.
+
 - [ ] **Qualify shared Metro transforms under concurrent mobile development.**
   Owner: LayerCache with the Mirae and Relay app owners. Let Linux worktrees
   reuse safe transforms without delaying Metro or mixing session-specific

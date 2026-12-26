@@ -349,6 +349,7 @@ input[type="checkbox"] { width: 16px; min-height: 16px; accent-color: var(--teal
 .welcome h1 { margin: 0 0 14px; font-size: 30px; letter-spacing: -1px; }
 .welcome h2 { margin-bottom: 12px; }
 .welcome .muted { font-size: 12px; }
+.welcome summary { cursor: pointer; margin-top: 20px; color: #277454; }
 .welcome form { margin-top: 23px; }
 .welcome form button { width: 100%; }
 .welcome .primary { margin: 16px 0; }

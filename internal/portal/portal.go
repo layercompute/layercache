@@ -70,6 +70,7 @@ type Config struct {
 	RegistryPassword        string
 }
 type Portal struct {
+	appLogin         atomic.Pointer[dashboardOAuth]
 	appReaderProject string
 	app              atomic.Pointer[githubapp.App]
 	registration     appRegistration
@@ -131,8 +132,8 @@ func New(ctx context.Context, cfg Config) (*Portal, error) {
 	if !filepath.IsAbs(cfg.DataDir) || len(cfg.SessionKey) != 32 {
 		return nil, errors.New("cloud requires an absolute data directory and 32-byte session key")
 	}
-	if (cfg.GitHubClientID == "") != (cfg.GitHubClientSecret == "") || (cfg.GitHubClientID == "" && cfg.PasswordAccountsFile == "") {
-		return nil, errors.New("cloud requires complete GitHub OAuth credentials or protected operator password accounts")
+	if (cfg.GitHubClientID == "") != (cfg.GitHubClientSecret == "") || (cfg.GitHubClientID == "" && cfg.PasswordAccountsFile == "" && (cfg.AppSetup == nil || !cfg.AppSetup.DashboardLogin)) {
+		return nil, errors.New("cloud requires complete GitHub OAuth credentials, GitHub App dashboard login or protected operator password accounts")
 	}
 	var passwords *passwordStore
 	var err error
@@ -146,10 +147,15 @@ func New(ctx context.Context, cfg Config) (*Portal, error) {
 		cfg.GitHubAPIURL = githubauth.DefaultAPIURL
 	}
 	if cfg.GitHubAuthorizeURL == "" {
-		cfg.GitHubAuthorizeURL = "https://github.com/login/oauth/authorize"
+		cfg.GitHubAuthorizeURL = githubAuthorizeURL
 	}
 	if cfg.GitHubTokenURL == "" {
 		cfg.GitHubTokenURL = githubauth.DefaultTokenEndpoint
+	}
+	// An App registered on github.com must never exchange credentials at a
+	// custom OAuth provider. Existing OAuth configurations take precedence.
+	if cfg.AppSetup != nil && cfg.AppSetup.DashboardLogin && cfg.GitHubClientID == "" && (cfg.GitHubAuthorizeURL != githubAuthorizeURL || cfg.GitHubTokenURL != githubauth.DefaultTokenEndpoint || cfg.GitHubAPIURL != githubauth.DefaultAPIURL) {
+		return nil, errors.New("GitHub App dashboard login requires github.com endpoints")
 	}
 	for _, endpoint := range []string{cfg.GitHubAPIURL, cfg.GitHubAuthorizeURL, cfg.GitHubTokenURL} {
 		u, err := url.Parse(endpoint)
@@ -309,10 +315,18 @@ func (p *Portal) routes() {
 	}
 	p.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, 200, map[string]string{"status": "ok"}) })
 	p.mux.HandleFunc("GET /api/public-config", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, map[string]any{"githubClientId": p.cfg.GitHubClientID, "passwordLogin": p.passwords != nil})
+		config := map[string]any{"githubClientId": p.cfg.GitHubClientID, "githubAppLogin": p.dashboardOAuth().app, "passwordLogin": p.passwords != nil}
+		if p.canBootstrap() {
+			pending, _ := p.pendingRegistration(r)
+			config["githubAppSetup"] = p.cfg.AppSetup.Organization
+			config["githubAppPending"] = pending != nil
+		}
+		jsonResponse(w, 200, config)
 	})
 	p.mux.HandleFunc("POST /auth/password", p.passwordLogin)
 	p.mux.Handle("POST /api/password/change", p.auth(p.changePassword))
+	p.mux.HandleFunc("POST /auth/github-app/setup", p.startBootstrap)
+	p.mux.HandleFunc("GET /auth/github-app/setup/return", p.returnBootstrap)
 	p.mux.HandleFunc("GET /auth/github", p.beginLogin)
 	p.mux.HandleFunc("GET /auth/callback", p.finishLogin)
 	p.mux.HandleFunc("GET /api/cli/projects", p.cliProjects)
@@ -388,7 +402,7 @@ func (p *Portal) auth(next func(http.ResponseWriter, *http.Request, Session)) ht
 			jsonResponse(w, 401, map[string]string{"error": "sign in required"})
 			return
 		}
-		if err := p.authenticatePasswordSession(&session); err != nil {
+		if err := p.authenticateSession(&session); err != nil {
 			jsonResponse(w, 401, map[string]string{"error": "sign in required"})
 			return
 		}
@@ -424,41 +438,111 @@ func (p *Portal) unseal(value, purpose string) (string, error) {
 	decoded, err := p.aead.Open(nil, data[:p.aead.NonceSize()], data[p.aead.NonceSize():], []byte(purpose))
 	return string(decoded), err
 }
+
+const githubAuthorizeURL = "https://github.com/login/oauth/authorize"
+
+// Outside the Base64 alphabet so older binaries reject App-only sessions.
+const appSessionPrefix = "app-v1."
+
+type dashboardOAuth struct {
+	id, secret string
+	app        bool
+}
+
+func (p *Portal) dashboardOAuth() dashboardOAuth {
+	if p.cfg.GitHubClientID != "" {
+		return dashboardOAuth{id: p.cfg.GitHubClientID, secret: p.cfg.GitHubClientSecret}
+	}
+	if login := p.appLogin.Load(); login != nil && p.cfg.AppSetup != nil && p.cfg.AppSetup.DashboardLogin {
+		return *login
+	}
+	return dashboardOAuth{}
+}
+
+func (o dashboardOAuth) stateKey(state string) string {
+	if o.app {
+		return "github-app:" + o.id + ":" + state
+	}
+	return state
+}
+
+func (p *Portal) appSessionPurpose(clientID string) string {
+	return p.registrationPurpose() + "/login/" + clientID + "/" + p.cfg.AppSetup.Team
+}
+
 func (p *Portal) beginLogin(w http.ResponseWriter, r *http.Request) {
-	if p.cfg.GitHubClientID == "" {
+	if entry, id := p.pendingRegistration(r); entry != nil {
+		p.beginAuthorization(w, r, entry.oauth(), id)
+		return
+	}
+	oauth := p.dashboardOAuth()
+	if oauth.id == "" {
 		http.NotFound(w, r)
 		return
 	}
+	p.beginAuthorization(w, r, oauth, "")
+}
+
+func (p *Portal) beginAuthorization(w http.ResponseWriter, r *http.Request, oauth dashboardOAuth, pendingID string) {
 	state, verifier := randomID(""), randomID("")
-	if err := p.store.SaveOAuth(r.Context(), state, verifier); err != nil {
+	key := oauth.stateKey(state)
+	if pendingID != "" {
+		state = "setup-" + state
+		key = bootstrapStateKey(pendingID, state)
+	}
+	if err := p.store.SaveOAuth(r.Context(), key, verifier); err != nil {
 		fail(w, err)
 		return
 	}
-	p.cookie(w, "oauth", state, 600)
+	if pendingID == "" {
+		p.cookie(w, "oauth", state, 600)
+	}
 	hash := sha256.Sum256([]byte(verifier))
 	u, _ := url.Parse(p.cfg.GitHubAuthorizeURL)
-	query := url.Values{"client_id": {p.cfg.GitHubClientID}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "scope": {"read:user repo"}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "code_challenge_method": {"S256"}}
+	query := url.Values{"client_id": {oauth.id}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "code_challenge_method": {"S256"}}
+	if !oauth.app {
+		query.Set("scope", "read:user repo")
+	}
 	u.RawQuery = query.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
-	if p.cfg.GitHubClientID == "" {
-		http.NotFound(w, r)
-		return
+	q := r.URL.Query()
+	state, code := q.Get("state"), q.Get("code")
+	oauth := p.dashboardOAuth()
+	var pending *pendingApp
+	var key string
+	if strings.HasPrefix(state, "setup-") {
+		var id string
+		pending, id = p.pendingRegistration(r)
+		if pending == nil || len(state) != 54 || r.Method != "GET" {
+			fail(w, ErrDenied)
+			return
+		}
+		oauth, key = pending.oauth(), bootstrapStateKey(id, state)
+	} else {
+		if oauth.id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		cookie, err := r.Cookie(p.cookieName("oauth"))
+		p.cookie(w, "oauth", "", -1)
+		if err != nil || len(state) != 48 || subtle.ConstantTimeCompare([]byte(state), []byte(cookie.Value)) != 1 {
+			fail(w, ErrDenied)
+			return
+		}
+		key = oauth.stateKey(state)
 	}
-	states, codes := r.URL.Query()["state"], r.URL.Query()["code"]
-	cookie, err := r.Cookie(p.cookieName("oauth"))
-	p.cookie(w, "oauth", "", -1)
-	if err != nil || len(states) != 1 || len(codes) != 1 || len(codes[0]) > 1024 || len(states[0]) != 48 || subtle.ConstantTimeCompare([]byte(states[0]), []byte(cookie.Value)) != 1 {
+	if len(q["state"]) != 1 {
 		fail(w, ErrDenied)
 		return
 	}
-	verifier, err := p.store.ConsumeOAuth(r.Context(), states[0])
-	if err != nil {
-		fail(w, ErrDenied)
+	verifier, err := p.store.ConsumeOAuth(r.Context(), key)
+	if err != nil || len(q["code"]) != 1 || code == "" || len(code) > 1024 || q.Has("error") {
+		loginDenied(w, pending)
 		return
 	}
-	form := url.Values{"client_id": {p.cfg.GitHubClientID}, "client_secret": {p.cfg.GitHubClientSecret}, "code": {codes[0]}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "code_verifier": {verifier}}
+	form := url.Values{"client_id": {oauth.id}, "client_secret": {oauth.secret}, "code": {code}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "code_verifier": {verifier}}
 	request, err := http.NewRequestWithContext(r.Context(), "POST", p.cfg.GitHubTokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		fail(w, err)
@@ -469,7 +553,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 	tokenExchangeStartedAt := time.Now()
 	response, err := p.client.Do(request)
 	if err != nil {
-		fail(w, ErrDenied)
+		loginDenied(w, pending)
 		return
 	}
 	defer response.Body.Close()
@@ -478,7 +562,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		ExpiresIn   *int64 `json:"expires_in"`
 	}
 	if response.StatusCode != 200 || json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&token) != nil || token.AccessToken == "" {
-		fail(w, ErrDenied)
+		loginDenied(w, pending)
 		return
 	}
 	// GitHub OAuth Apps can issue eight-hour access tokens. A browser session
@@ -487,7 +571,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 	if token.ExpiresIn != nil {
 		const expiryMarginSeconds = int64(60)
 		if *token.ExpiresIn <= expiryMarginSeconds {
-			fail(w, ErrDenied)
+			loginDenied(w, pending)
 			return
 		}
 		if remaining := *token.ExpiresIn - expiryMarginSeconds; remaining < sessionSeconds {
@@ -499,21 +583,45 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 	sessionDeadline := tokenExchangeStartedAt.Add(time.Duration(sessionSeconds) * time.Second).Truncate(time.Second)
 	identity, err := githubauth.VerifyUser(r.Context(), p.cfg.GitHubAPIURL, token.AccessToken)
 	if err != nil {
-		fail(w, ErrDenied)
+		loginDenied(w, pending)
 		return
 	}
 	user := User{ID: userID(identity.ID), Login: identity.Login}
-	if err = p.store.UpsertUser(r.Context(), user); err != nil {
-		fail(w, err)
-		return
+	destination := "/"
+	var encryptedToken string
+	if oauth.app {
+		// An App user token proves identity once. Never persist it or give the
+		// session the provisioning and invitation authority of legacy OAuth.
+		setup := p.cfg.AppSetup
+		owner, ok := setup.owner(p.cfg.OperatorProjects)
+		if !ok || user != owner {
+			loginDenied(w, pending)
+			return
+		}
+		team, err := p.dashboardTeam(r, Session{User: user, AuthMethod: "github-app"}, setup.Team)
+		if err != nil || !team.OperatorManaged || pending != nil && team.Role != "admin" {
+			loginDenied(w, pending)
+			return
+		}
+		encryptedToken = appSessionPrefix + p.seal(user.ID+"\n"+user.Login, p.appSessionPurpose(oauth.id))
+		destination = "/teams/" + url.PathEscape(team.ID) + "/settings"
+	} else {
+		if err = p.store.UpsertUser(r.Context(), user); err != nil {
+			fail(w, err)
+			return
+		}
+		encryptedToken = p.encrypt(token.AccessToken)
 	}
 	cookieSeconds := int(time.Until(sessionDeadline) / time.Second)
 	if cookieSeconds <= 0 {
-		fail(w, ErrDenied)
+		loginDenied(w, pending)
+		return
+	}
+	if pending != nil && !p.commitBootstrap(w, r, pending) {
 		return
 	}
 	sessionToken := randomID("")
-	session := Session{User: user, CSRF: randomID(""), EncryptedToken: p.encrypt(token.AccessToken), ExpiresAt: sessionDeadline.Unix()}
+	session := Session{User: user, CSRF: randomID(""), EncryptedToken: encryptedToken, ExpiresAt: sessionDeadline.Unix()}
 	if err = p.store.SaveSession(r.Context(), sessionToken, session); err != nil {
 		fail(w, err)
 		return
@@ -525,7 +633,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.cookie(w, "session", sessionToken, cookieSeconds)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Session) {
 	if session.PasswordChangeRequired {
@@ -545,7 +653,7 @@ func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Ses
 		return
 	}
 	invitations := []Invitation{}
-	if session.AuthMethod != "password" {
+	if session.AuthMethod == "github" {
 		invitations, err = p.store.Invitations(r.Context(), session.User.ID)
 		if err != nil {
 			fail(w, err)
@@ -553,7 +661,7 @@ func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Ses
 		}
 	}
 	_, canCreateTeam := p.creators[session.User.ID]
-	jsonResponse(w, 200, map[string]any{"user": session.User, "csrfToken": session.CSRF, "teams": teams, "projects": projects, "invitations": invitations, "cloudOrigin": p.cfg.Origin, "canCreateTeam": canCreateTeam && session.AuthMethod != "password", "authMethod": session.AuthMethod, "passwordChangeRequired": session.PasswordChangeRequired, "canChangePassword": session.AuthMethod == "password", "canManageGitHub": session.AuthMethod != "password"})
+	jsonResponse(w, 200, map[string]any{"user": session.User, "csrfToken": session.CSRF, "teams": teams, "projects": projects, "invitations": invitations, "cloudOrigin": p.cfg.Origin, "canCreateTeam": canCreateTeam && session.AuthMethod == "github", "authMethod": session.AuthMethod, "passwordChangeRequired": session.PasswordChangeRequired, "canChangePassword": session.AuthMethod == "password", "canManageGitHub": session.AuthMethod == "github"})
 }
 func (p *Portal) cliProjects(w http.ResponseWriter, r *http.Request) {
 	values := r.Header.Values("Authorization")
@@ -593,7 +701,7 @@ func (p *Portal) logout(w http.ResponseWriter, r *http.Request, session Session)
 	w.WriteHeader(204)
 }
 func (p *Portal) createTeam(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	if _, allowed := p.creators[session.User.ID]; !allowed {
@@ -647,7 +755,7 @@ func (p *Portal) githubGET(ctx context.Context, token, path string, result any) 
 	return nil
 }
 func (p *Portal) createProject(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -692,7 +800,7 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request, session S
 	jsonResponse(w, 201, project)
 }
 func (p *Portal) members(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	members, err := p.store.Members(r.Context(), session.User.ID, r.PathValue("team"))
@@ -703,7 +811,7 @@ func (p *Portal) members(w http.ResponseWriter, r *http.Request, session Session
 	jsonResponse(w, 200, members)
 }
 func (p *Portal) changeMember(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -726,7 +834,7 @@ func (p *Portal) changeMember(w http.ResponseWriter, r *http.Request, session Se
 	w.WriteHeader(204)
 }
 func (p *Portal) invite(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -759,7 +867,7 @@ func (p *Portal) invite(w http.ResponseWriter, r *http.Request, session Session)
 	jsonResponse(w, 201, invitation)
 }
 func (p *Portal) accept(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	if err := p.store.Accept(r.Context(), session.User.ID, r.PathValue("invite")); err != nil {
