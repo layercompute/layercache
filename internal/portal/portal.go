@@ -70,6 +70,7 @@ type Config struct {
 	RegistryPassword        string
 }
 type Portal struct {
+	appLogin         atomic.Pointer[dashboardOAuth]
 	appReaderProject string
 	app              atomic.Pointer[githubapp.App]
 	registration     appRegistration
@@ -146,10 +147,15 @@ func New(ctx context.Context, cfg Config) (*Portal, error) {
 		cfg.GitHubAPIURL = githubauth.DefaultAPIURL
 	}
 	if cfg.GitHubAuthorizeURL == "" {
-		cfg.GitHubAuthorizeURL = "https://github.com/login/oauth/authorize"
+		cfg.GitHubAuthorizeURL = githubAuthorizeURL
 	}
 	if cfg.GitHubTokenURL == "" {
 		cfg.GitHubTokenURL = githubauth.DefaultTokenEndpoint
+	}
+	// An App registered on github.com must never exchange credentials at a
+	// custom OAuth provider. Existing OAuth configurations take precedence.
+	if cfg.AppSetup != nil && cfg.AppSetup.DashboardLogin && cfg.GitHubClientID == "" && (cfg.GitHubAuthorizeURL != githubAuthorizeURL || cfg.GitHubTokenURL != githubauth.DefaultTokenEndpoint || cfg.GitHubAPIURL != githubauth.DefaultAPIURL) {
+		return nil, errors.New("GitHub App dashboard login requires github.com endpoints")
 	}
 	for _, endpoint := range []string{cfg.GitHubAPIURL, cfg.GitHubAuthorizeURL, cfg.GitHubTokenURL} {
 		u, err := url.Parse(endpoint)
@@ -309,7 +315,7 @@ func (p *Portal) routes() {
 	}
 	p.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, 200, map[string]string{"status": "ok"}) })
 	p.mux.HandleFunc("GET /api/public-config", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, map[string]any{"githubClientId": p.cfg.GitHubClientID, "passwordLogin": p.passwords != nil})
+		jsonResponse(w, 200, map[string]any{"githubClientId": p.cfg.GitHubClientID, "githubAppLogin": p.dashboardOAuth().app, "passwordLogin": p.passwords != nil})
 	})
 	p.mux.HandleFunc("POST /auth/password", p.passwordLogin)
 	p.mux.Handle("POST /api/password/change", p.auth(p.changePassword))
@@ -388,7 +394,7 @@ func (p *Portal) auth(next func(http.ResponseWriter, *http.Request, Session)) ht
 			jsonResponse(w, 401, map[string]string{"error": "sign in required"})
 			return
 		}
-		if err := p.authenticatePasswordSession(&session); err != nil {
+		if err := p.authenticateSession(&session); err != nil {
 			jsonResponse(w, 401, map[string]string{"error": "sign in required"})
 			return
 		}
@@ -424,25 +430,62 @@ func (p *Portal) unseal(value, purpose string) (string, error) {
 	decoded, err := p.aead.Open(nil, data[:p.aead.NonceSize()], data[p.aead.NonceSize():], []byte(purpose))
 	return string(decoded), err
 }
+
+const githubAuthorizeURL = "https://github.com/login/oauth/authorize"
+
+// Outside the Base64 alphabet so older binaries reject App-only sessions.
+const appSessionPrefix = "app-v1."
+
+type dashboardOAuth struct {
+	id, secret string
+	app        bool
+}
+
+func (p *Portal) dashboardOAuth() dashboardOAuth {
+	if p.cfg.GitHubClientID != "" {
+		return dashboardOAuth{id: p.cfg.GitHubClientID, secret: p.cfg.GitHubClientSecret}
+	}
+	if login := p.appLogin.Load(); login != nil && p.cfg.AppSetup != nil && p.cfg.AppSetup.DashboardLogin {
+		return *login
+	}
+	return dashboardOAuth{}
+}
+
+func (o dashboardOAuth) stateKey(state string) string {
+	if o.app {
+		return "github-app:" + o.id + ":" + state
+	}
+	return state
+}
+
+func (p *Portal) appSessionPurpose(clientID string) string {
+	return p.registrationPurpose() + "/login/" + clientID + "/" + p.cfg.AppSetup.Team
+}
+
 func (p *Portal) beginLogin(w http.ResponseWriter, r *http.Request) {
-	if p.cfg.GitHubClientID == "" {
+	oauth := p.dashboardOAuth()
+	if oauth.id == "" {
 		http.NotFound(w, r)
 		return
 	}
 	state, verifier := randomID(""), randomID("")
-	if err := p.store.SaveOAuth(r.Context(), state, verifier); err != nil {
+	if err := p.store.SaveOAuth(r.Context(), oauth.stateKey(state), verifier); err != nil {
 		fail(w, err)
 		return
 	}
 	p.cookie(w, "oauth", state, 600)
 	hash := sha256.Sum256([]byte(verifier))
 	u, _ := url.Parse(p.cfg.GitHubAuthorizeURL)
-	query := url.Values{"client_id": {p.cfg.GitHubClientID}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "scope": {"read:user repo"}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "code_challenge_method": {"S256"}}
+	query := url.Values{"client_id": {oauth.id}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "code_challenge_method": {"S256"}}
+	if !oauth.app {
+		query.Set("scope", "read:user repo")
+	}
 	u.RawQuery = query.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
-	if p.cfg.GitHubClientID == "" {
+	oauth := p.dashboardOAuth()
+	if oauth.id == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -453,12 +496,12 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, ErrDenied)
 		return
 	}
-	verifier, err := p.store.ConsumeOAuth(r.Context(), states[0])
+	verifier, err := p.store.ConsumeOAuth(r.Context(), oauth.stateKey(states[0]))
 	if err != nil {
 		fail(w, ErrDenied)
 		return
 	}
-	form := url.Values{"client_id": {p.cfg.GitHubClientID}, "client_secret": {p.cfg.GitHubClientSecret}, "code": {codes[0]}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "code_verifier": {verifier}}
+	form := url.Values{"client_id": {oauth.id}, "client_secret": {oauth.secret}, "code": {codes[0]}, "redirect_uri": {p.cfg.Origin + "/auth/callback"}, "code_verifier": {verifier}}
 	request, err := http.NewRequestWithContext(r.Context(), "POST", p.cfg.GitHubTokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		fail(w, err)
@@ -503,9 +546,25 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := User{ID: userID(identity.ID), Login: identity.Login}
-	if err = p.store.UpsertUser(r.Context(), user); err != nil {
-		fail(w, err)
-		return
+	destination := "/"
+	var encryptedToken string
+	if oauth.app {
+		// An App user token proves identity once. Never persist it or give the
+		// session the provisioning and invitation authority of legacy OAuth.
+		setup := p.cfg.AppSetup
+		team, err := p.dashboardTeam(r, Session{User: user, AuthMethod: "github-app"}, setup.Team)
+		if err != nil || user.ID != setup.Operator || !team.OperatorManaged {
+			fail(w, ErrDenied)
+			return
+		}
+		encryptedToken = appSessionPrefix + p.seal(user.ID+"\n"+user.Login, p.appSessionPurpose(oauth.id))
+		destination = "/teams/" + url.PathEscape(team.ID) + "/settings"
+	} else {
+		if err = p.store.UpsertUser(r.Context(), user); err != nil {
+			fail(w, err)
+			return
+		}
+		encryptedToken = p.encrypt(token.AccessToken)
 	}
 	cookieSeconds := int(time.Until(sessionDeadline) / time.Second)
 	if cookieSeconds <= 0 {
@@ -513,7 +572,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionToken := randomID("")
-	session := Session{User: user, CSRF: randomID(""), EncryptedToken: p.encrypt(token.AccessToken), ExpiresAt: sessionDeadline.Unix()}
+	session := Session{User: user, CSRF: randomID(""), EncryptedToken: encryptedToken, ExpiresAt: sessionDeadline.Unix()}
 	if err = p.store.SaveSession(r.Context(), sessionToken, session); err != nil {
 		fail(w, err)
 		return
@@ -525,7 +584,7 @@ func (p *Portal) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.cookie(w, "session", sessionToken, cookieSeconds)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Session) {
 	if session.PasswordChangeRequired {
@@ -545,7 +604,7 @@ func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Ses
 		return
 	}
 	invitations := []Invitation{}
-	if session.AuthMethod != "password" {
+	if session.AuthMethod == "github" {
 		invitations, err = p.store.Invitations(r.Context(), session.User.ID)
 		if err != nil {
 			fail(w, err)
@@ -553,7 +612,7 @@ func (p *Portal) sessionInfo(w http.ResponseWriter, r *http.Request, session Ses
 		}
 	}
 	_, canCreateTeam := p.creators[session.User.ID]
-	jsonResponse(w, 200, map[string]any{"user": session.User, "csrfToken": session.CSRF, "teams": teams, "projects": projects, "invitations": invitations, "cloudOrigin": p.cfg.Origin, "canCreateTeam": canCreateTeam && session.AuthMethod != "password", "authMethod": session.AuthMethod, "passwordChangeRequired": session.PasswordChangeRequired, "canChangePassword": session.AuthMethod == "password", "canManageGitHub": session.AuthMethod != "password"})
+	jsonResponse(w, 200, map[string]any{"user": session.User, "csrfToken": session.CSRF, "teams": teams, "projects": projects, "invitations": invitations, "cloudOrigin": p.cfg.Origin, "canCreateTeam": canCreateTeam && session.AuthMethod == "github", "authMethod": session.AuthMethod, "passwordChangeRequired": session.PasswordChangeRequired, "canChangePassword": session.AuthMethod == "password", "canManageGitHub": session.AuthMethod == "github"})
 }
 func (p *Portal) cliProjects(w http.ResponseWriter, r *http.Request) {
 	values := r.Header.Values("Authorization")
@@ -593,7 +652,7 @@ func (p *Portal) logout(w http.ResponseWriter, r *http.Request, session Session)
 	w.WriteHeader(204)
 }
 func (p *Portal) createTeam(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	if _, allowed := p.creators[session.User.ID]; !allowed {
@@ -647,7 +706,7 @@ func (p *Portal) githubGET(ctx context.Context, token, path string, result any) 
 	return nil
 }
 func (p *Portal) createProject(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -692,7 +751,7 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request, session S
 	jsonResponse(w, 201, project)
 }
 func (p *Portal) members(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	members, err := p.store.Members(r.Context(), session.User.ID, r.PathValue("team"))
@@ -703,7 +762,7 @@ func (p *Portal) members(w http.ResponseWriter, r *http.Request, session Session
 	jsonResponse(w, 200, members)
 }
 func (p *Portal) changeMember(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -726,7 +785,7 @@ func (p *Portal) changeMember(w http.ResponseWriter, r *http.Request, session Se
 	w.WriteHeader(204)
 }
 func (p *Portal) invite(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	var input struct {
@@ -759,7 +818,7 @@ func (p *Portal) invite(w http.ResponseWriter, r *http.Request, session Session)
 	jsonResponse(w, 201, invitation)
 }
 func (p *Portal) accept(w http.ResponseWriter, r *http.Request, session Session) {
-	if !passwordProviderAllowed(w, session) {
+	if !managementAllowed(w, session) {
 		return
 	}
 	if err := p.store.Accept(r.Context(), session.User.ID, r.PathValue("invite")); err != nil {

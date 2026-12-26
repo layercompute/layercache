@@ -261,7 +261,19 @@ func (p *Portal) passwordSession(w http.ResponseWriter, r *http.Request, account
 	p.cookie(w, "session", token, int(time.Until(time.Unix(session.ExpiresAt, 0))/time.Second))
 	return nil
 }
-func (p *Portal) authenticatePasswordSession(session *Session) error {
+func (p *Portal) authenticateSession(session *Session) error {
+	if marker, ok := strings.CutPrefix(session.EncryptedToken, appSessionPrefix); ok {
+		oauth := p.dashboardOAuth()
+		if !oauth.app || session.User.ID != p.cfg.AppSetup.Operator {
+			return ErrDenied
+		}
+		identity, err := p.unseal(marker, p.appSessionPurpose(oauth.id))
+		if err != nil || identity != session.User.ID+"\n"+session.User.Login {
+			return ErrDenied
+		}
+		session.AuthMethod = "github-app"
+		return nil
+	}
 	session.AuthMethod = "github"
 	token, err := p.decrypt(session.EncryptedToken)
 	if err != nil {
@@ -346,21 +358,21 @@ func (p *Portal) changePassword(w http.ResponseWriter, r *http.Request, session 
 	}
 	fail(w, ErrDenied)
 }
-func passwordProviderAllowed(w http.ResponseWriter, session Session) bool {
-	if session.AuthMethod == "password" {
-		jsonResponse(w, 403, map[string]string{"error": "GitHub sign-in is required to manage teams, projects and invitations"})
+func managementAllowed(w http.ResponseWriter, session Session) bool {
+	if session.AuthMethod != "github" {
+		jsonResponse(w, 403, map[string]string{"error": "This sign-in cannot manage teams, projects or invitations"})
 		return false
 	}
 	return true
 }
 
-// Password accounts are provisioned only for adopted projects. Sharing a global
-// GitHub user ID with OAuth must not extend a password cookie to other teams.
-func (p *Portal) passwordProjectAllowed(session Session, project Project) bool {
-	if session.AuthMethod != "password" {
+// Password and App dashboard sessions only see their configured imports.
+// App login is additionally limited to the designated operator team.
+func (p *Portal) importedProjectAllowed(session Session, project Project) bool {
+	if session.AuthMethod == "github" {
 		return true
 	}
-	if !project.OperatorManaged {
+	if !project.OperatorManaged || session.AuthMethod == "github-app" && project.TeamID != p.cfg.AppSetup.Team {
 		return false
 	}
 	for _, configured := range p.cfg.OperatorProjects {
@@ -370,11 +382,11 @@ func (p *Portal) passwordProjectAllowed(session Session, project Project) bool {
 	}
 	return false
 }
-func (p *Portal) passwordTeamAllowed(session Session, team Team) bool {
-	if session.AuthMethod != "password" {
+func (p *Portal) importedTeamAllowed(session Session, team Team) bool {
+	if session.AuthMethod == "github" {
 		return true
 	}
-	if !team.OperatorManaged {
+	if !team.OperatorManaged || session.AuthMethod == "github-app" && team.ID != p.cfg.AppSetup.Team {
 		return false
 	}
 	for _, configured := range p.cfg.OperatorProjects {
@@ -386,12 +398,12 @@ func (p *Portal) passwordTeamAllowed(session Session, team Team) bool {
 }
 func (p *Portal) dashboardProjects(ctx context.Context, session Session) ([]Project, error) {
 	projects, err := p.store.Projects(ctx, session.User.ID)
-	if err != nil || session.AuthMethod != "password" {
+	if err != nil || session.AuthMethod == "github" {
 		return projects, err
 	}
 	allowed := []Project{}
 	for _, project := range projects {
-		if p.passwordProjectAllowed(session, project) {
+		if p.importedProjectAllowed(session, project) {
 			allowed = append(allowed, project)
 		}
 	}
@@ -399,12 +411,12 @@ func (p *Portal) dashboardProjects(ctx context.Context, session Session) ([]Proj
 }
 func (p *Portal) dashboardTeams(ctx context.Context, session Session) ([]Team, error) {
 	teams, err := p.store.Teams(ctx, session.User.ID)
-	if err != nil || session.AuthMethod != "password" {
+	if err != nil || session.AuthMethod == "github" {
 		return teams, err
 	}
 	allowed := []Team{}
 	for _, team := range teams {
-		if p.passwordTeamAllowed(session, team) {
+		if p.importedTeamAllowed(session, team) {
 			allowed = append(allowed, team)
 		}
 	}

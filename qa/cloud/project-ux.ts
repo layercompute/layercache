@@ -75,7 +75,7 @@ const server=createServer(async(request,response)=>{
  if(url.pathname==='/api/logout'&&request.method==='POST'){signedIn=false;json(response,undefined,204);return;}
  if(url.pathname==='/auth/password'&&request.method==='POST'){let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);assert.equal(body.email,'alternate@example.com');assert.equal(body.password,'synthetic-password');alternateAccount=true;signedIn=true;json(response,undefined,204);return;}
  if(url.pathname==='/api/session'){if(!signedIn){json(response,{error:'Unauthorized'},401);return;}json(response,{user:alternateAccount?{id:'second-fixture',login:'alternate-user'}:{id:'fixture',login:'ux-user'},csrfToken:'synthetic-csrf',cloudOrigin:origin,authMethod:'password',passwordChangeRequired:false,canChangePassword:true,canManageGitHub:false,canCreateTeam:false,teams:alternateAccount?[{id:'alternate-team',name:'Another team',role:'reader',kind:'team',operatorManaged:true}]:[{id:'engineering',name:'Engineering',role:'admin',kind:'team',operatorManaged:true}],projects:alternateAccount?[{id:'alternate',teamId:'alternate-team',name:'Another project',repository:'example/alternate',role:'reader',operatorManaged:true}]:projects,invitations:[]});return;}
- if(url.pathname==='/api/public-config'){json(response,{githubClientId:'',passwordLogin:true});return;}
+ if(url.pathname==='/api/public-config'){json(response,{githubClientId:'',githubAppLogin:appRegistered,passwordLogin:true});return;}
  if(url.pathname==='/api/teams/engineering/integrations/manifest'){
   assert.equal(request.method,'POST');assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');
   json(response,{action:origin+'/fixture-registration?state=fixture',manifest:{public:true,name:'Fixture'}});return;
@@ -88,7 +88,7 @@ const server=createServer(async(request,response)=>{
  }
  if(url.pathname==='/api/teams/engineering/integrations'){
   if(request.method==='GET'){
-   json(response,{registrationOrganization:appRegistered?'':'example',installUrl:appRegistered?'https://github.com/apps/fixture/installations/new':'',projects:[connection]});return;
+   json(response,{registrationOrganization:appRegistered?'':'example',registrationLogin:true,installUrl:appRegistered?'https://github.com/apps/fixture/installations/new':'',projects:[connection]});return;
   }
   assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');let raw='';for await(const chunk of request)raw+=chunk;
   const input=JSON.parse(raw);assert.equal(input.project,connection.project);assert.equal(input.revision,connection.revision);
@@ -364,6 +364,7 @@ try{
   await page.goto(origin+'/teams/engineering/settings');
   await expect(page.getByRole('button',{name:'Register on GitHub'})).toBeVisible();
   await expect(page.locator('.connections')).toContainText('Any account');
+  await expect(page.locator('.connections')).toContainText('Continue with GitHub');
   await expect(page.locator('.connections')).toContainText('read-only');
   await page.getByRole('button',{name:'Register on GitHub'}).click();
   await expect(page.getByRole('link',{name:/Install or configure/})).toHaveAttribute('href','https://github.com/apps/fixture/installations/new');
@@ -400,6 +401,7 @@ try{
  await check('signing out clears the project route before a different account signs in',async()=>{
   assert.equal(new URL(page.url()).pathname,'/projects/phone/overview');
   await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByRole('heading',{name:'Email and password',exact:true}).waitFor();
+  await expect(page.getByRole('link',{name:'Continue with GitHub'})).toHaveAttribute('href','/auth/github');
   assert.equal(new URL(page.url()).pathname,'/');assert.equal(await page.getByRole('button',{name:'Phone App',exact:true}).count(),0);
   await page.getByLabel('Email',{exact:true}).fill('alternate@example.com');await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
   await page.getByRole('button',{name:'Sign in',exact:true}).click();await summary().waitFor();

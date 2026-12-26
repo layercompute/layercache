@@ -18,6 +18,7 @@ import (
 // AppSetup is operator configuration. A dashboard admin cannot select the
 // owner, the target organization, the redirect or the requested permissions.
 type AppSetup struct {
+	DashboardLogin bool   `json:"dashboardLogin,omitempty"`
 	Organization   string `json:"organization"`
 	OrganizationID int64  `json:"organizationId"`
 	Operator       string `json:"operatorUserId"`
@@ -78,8 +79,17 @@ func (p *Portal) loadRegistration(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.app.Store(app)
+	p.activateRegistration(app, key)
 	return nil
+}
+
+// Only the server consumes these credentials. Old registrations containing
+// just the signing key continue serving installation reads.
+func (p *Portal) activateRegistration(app *githubapp.App, key githubapp.Registration) {
+	p.app.Store(app)
+	if p.cfg.AppSetup.DashboardLogin && key.ClientID != "" && key.ClientSecret != "" {
+		p.appLogin.Store(&dashboardOAuth{id: key.ClientID, secret: key.ClientSecret, app: true})
+	}
 }
 
 func (p *Portal) beginRegistration(w http.ResponseWriter, r *http.Request, session Session) {
@@ -96,15 +106,17 @@ func (p *Portal) beginRegistration(w http.ResponseWriter, r *http.Request, sessi
 		return
 	}
 	a.state, a.csrf, a.until = randomID(""), session.CSRF, time.Now().Add(10*time.Minute)
-	jsonResponse(w, 200, map[string]any{
-		"action": s.formURL() + "?state=" + a.state,
-		"manifest": map[string]any{
-			"name": "LayerCache Build Reader", "url": p.cfg.Origin, "public": true,
-			"redirect_url":        p.cfg.Origin + "/auth/github-app/" + url.PathEscape(s.Team),
-			"default_permissions": map[string]string{"actions": "read", "contents": "read", "pull_requests": "read"},
-			"default_events":      []string{},
-		},
-	})
+	manifest := map[string]any{
+		"name": "LayerCache Build Reader", "url": p.cfg.Origin, "public": true,
+		"redirect_url":        p.cfg.Origin + "/auth/github-app/" + url.PathEscape(s.Team),
+		"default_permissions": map[string]string{"actions": "read", "contents": "read", "pull_requests": "read"},
+		"default_events":      []string{},
+	}
+	if s.DashboardLogin {
+		manifest["callback_urls"] = []string{p.cfg.Origin + "/auth/callback"}
+		manifest["request_oauth_on_install"] = false
+	}
+	jsonResponse(w, 200, map[string]any{"action": s.formURL() + "?state=" + a.state, "manifest": manifest})
 }
 
 func (p *Portal) finishRegistration(w http.ResponseWriter, r *http.Request, session Session) {
@@ -138,6 +150,12 @@ func (p *Portal) finishRegistration(w http.ResponseWriter, r *http.Request, sess
 		fail(w, ErrInvalid)
 		return
 	}
+	if !s.DashboardLogin {
+		key.ClientID, key.ClientSecret = "", ""
+	} else if strings.TrimSpace(key.ClientID) == "" || strings.TrimSpace(key.ClientSecret) == "" {
+		http.Error(w, "GitHub did not supply the dashboard login credentials.", http.StatusBadGateway)
+		return
+	}
 	data, err := json.Marshal(key)
 	if err != nil {
 		fail(w, ErrInvalid)
@@ -167,6 +185,6 @@ func (p *Portal) finishRegistration(w http.ResponseWriter, r *http.Request, sess
 		fail(w, err)
 		return
 	}
-	p.app.Store(app)
+	p.activateRegistration(app, key)
 	http.Redirect(w, r, "/teams/"+url.PathEscape(s.Team)+"/settings", http.StatusSeeOther)
 }

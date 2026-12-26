@@ -6,7 +6,7 @@ type Connection = {
   installationId: number; accountId: number; fleetProjectId?: string;
   repositoryMoved?: boolean; checkReader?: boolean; pairedFleetProjectId?: string; xcode: boolean; gradle: boolean;
 };
-type Settings = {installUrl: string; registrationOrganization?: string; projects: Connection[]};
+type Settings = {installUrl: string; registrationOrganization?: string; registrationLogin?: boolean; projects: Connection[]};
 
 export function integrations(team: string, api: API): HTMLElement {
   const section = panel('GitHub App & LayerFleet', 'Select repositories on GitHub, then verify each project here. Connecting a repository leaves both build caches off.');
@@ -50,7 +50,9 @@ export function integrations(team: string, api: API): HTMLElement {
       content.append(
         el('strong', 'Register a GitHub App for ' + org),
         el('p', 'GitHub requires “Any account” visibility for installations across organizations and personal accounts. Access is read-only for Actions, Contents, Pull requests and Metadata. Choose individual repositories after registration.', 'muted'),
-        el('p', 'GitHub sends the private key directly to LayerCache. Registration leaves every project disconnected.', 'muted'),
+        el('p', data.registrationLogin
+          ? 'This App will also enable Continue with GitHub for your operator account. LayerCache stores the credentials on the server. Password sign-in stays available and all projects stay disconnected.'
+          : 'GitHub sends the private key directly to LayerCache. Registration leaves every project disconnected.', 'muted'),
         action('Register on GitHub', async () => {
           const setup = await api<{action: string; manifest: object}>(url + '/manifest', 'POST');
           if (!section.isConnected) return;

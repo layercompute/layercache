@@ -64,6 +64,11 @@ needed. Ordinary standalone and managed connections retain Local operation
 unless this option is selected. Browser passwords do not become build-cache
 credentials. GitHub device login needs a configured OAuth app.
 
+The [GitHub App dashboard option](github-app.md#operator-dashboard-sign-in)
+lets the configured owner sign in to their existing imported team through
+the same App that supplies check evidence. Enable it before App registration.
+Keep the password for initial setup and fallback. CLI device login is separate.
+
 OAuth remains available when its client ID and protected secret are configured
 together. Optional `registryUrl`, `registryUsername` and protected
 `registryPasswordFile` reuse the existing authenticated project gateway's OCI

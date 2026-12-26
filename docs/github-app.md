@@ -10,7 +10,9 @@ in place.
 
 In the protected `serve-cloud` configuration, set the organization login,
 numeric GitHub organization ID, imported team ID and its owner's numeric
-GitHub user ID. These examples use synthetic coordinates.
+GitHub user ID. The example uses synthetic coordinates and opts into
+[operator dashboard sign-in](#operator-dashboard-sign-in). Omit
+`dashboardLogin` for installation reads alone.
 
 ```json
 {
@@ -18,7 +20,8 @@ GitHub user ID. These examples use synthetic coordinates.
     "organization": "example",
     "organizationId": 456,
     "operatorUserId": "123",
-    "teamId": "operator-example"
+    "teamId": "operator-example",
+    "dashboardLogin": true
   }
 }
 ```
@@ -39,11 +42,13 @@ requires the configured user and a current admin role on the imported team.
 The start request checks origin and CSRF. A random state is bound to the
 session for ten minutes. Starting again or restarting the process invalidates
 the previous flow. Route both requests to the same portal instance. Keep
-query strings for `/auth/github-app/` out of proxy logs.
+query strings for `/auth/github-app/` and `/auth/callback` out of proxy logs.
 
 The server checks the organization ID, login, homepage, permissions and
 events before saving the App ID, slug and key as one authenticated encrypted
-record in `lc_portal_app`. It discards the OAuth client and webhook secrets.
+record in `lc_portal_app`. When dashboard login is enabled at registration,
+the same encrypted record holds the OAuth client ID and secret. The portal
+discards the webhook secret.
 The record uses the existing portal encryption key with separate associated
 data bound to origin and organization. Keep the protected session key and a
 consistent database backup available for recovery. Changing the key or
@@ -57,6 +62,37 @@ For an existing App, use `githubApp` instead of `githubAppSetup`, with numeric
 be an owner-only regular file with one link, owned by the service user,
 at least 2048 bits and at most 32 KiB. Restart after rotation. The server
 never uses a developer CLI session or workflow credential for App reads.
+
+## Operator dashboard sign-in
+
+Set `githubAppSetup.dashboardLogin` to `true` **before** registering the
+App. Use the existing password once for registration. The manifest adds
+`https://YOUR_HOST/auth/callback` separately from the registration return
+URL. Installation does not request user authorization. Once GitHub returns
+the credentials, open a private browser window, visit the portal and choose
+**Continue with GitHub**. Keep the password session open while verifying
+access to **Account & team** and its imported projects.
+
+The [GitHub App web flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
+uses single-use state, S256 PKCE and no OAuth scopes. GitHub receives the
+client ID on the authorization redirect. Only the server exchanges the
+code with the client secret. It uses the user token once to verify GitHub
+identity, then discards it. Sign-in requires the configured owner's numeric
+ID and login plus live imported team membership. Sessions only see that
+team's configured projects within the current role. They cannot create
+teams, add projects, change enrollment or change the password.
+
+To turn off App login, set `githubAppSetup.dashboardLogin` to `false` and
+restart the portal. This hides the option and rejects App login sessions
+while disabled. Password sign-in, installation reads and check observation
+continue. Re-enable with `true` and restart. Keep the encrypted registration
+record intact. Registrations without stored client credentials keep providing
+installation reads and do not offer dashboard sign-in.
+
+The public `githubAppLogin` flag reports browser readiness. The separate
+`githubClientId` remains reserved for the existing OAuth App and CLI device
+flow. An explicitly configured OAuth App retains precedence. The dashboard
+App provider requires GitHub's standard authorization, token and API origins.
 
 ## Connect or disconnect a project
 

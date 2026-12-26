@@ -146,7 +146,11 @@ func newPortalQA(t *testing.T, configure ...func(*Config)) *portalQA {
 			q.exchanges++
 			_ = r.ParseForm()
 			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-			if r.Form.Get("client_secret") != "oauth-secret" || r.Form.Get("redirect_uri") != "https://cloud.example/auth/callback" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.challenge {
+			secret := "oauth-secret"
+			if r.Form.Get("client_id") == "fixture-app-id" {
+				secret = "fixture-app-secret"
+			}
+			if r.Form.Has("scope") || r.Form.Get("client_secret") != secret || r.Form.Get("redirect_uri") != "https://cloud.example/auth/callback" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.challenge {
 				http.Error(w, "bad PKCE exchange", 400)
 				return
 			}
@@ -164,7 +168,9 @@ func newPortalQA(t *testing.T, configure ...func(*Config)) *portalQA {
 			}
 			token := r.Header.Get("Authorization")
 			id, login := 1, "alice"
-			if token == "Bearer github-bob" {
+			if token == "Bearer github-recycled" {
+				id = 3
+			} else if token == "Bearer github-bob" {
 				id, login = 2, "bob"
 			} else if token != "Bearer github-alice" {
 				http.Error(w, "bad token", 401)

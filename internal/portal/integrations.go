@@ -128,7 +128,7 @@ func (p *Portal) integrations(w http.ResponseWriter, r *http.Request, session Se
 	if p.setupOperator(session, r.PathValue("team")) {
 		org = p.cfg.AppSetup.Organization
 	}
-	jsonResponse(w, 200, map[string]any{"installUrl": installURL, "registrationOrganization": org, "projects": rows})
+	jsonResponse(w, 200, map[string]any{"installUrl": installURL, "registrationOrganization": org, "registrationLogin": org != "" && p.cfg.AppSetup.DashboardLogin && p.cfg.GitHubClientID == "", "projects": rows})
 }
 
 func appFailure(w http.ResponseWriter, err error) {

@@ -247,11 +247,13 @@ func (s *Session) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // Registration is the only part of a manifest response retained by the portal.
-// Client and webhook secrets are neither requested by the client nor persisted.
+// The portal stores the client credentials only for opted-in dashboard login.
 type Registration struct {
-	ID   int64
-	Slug string
-	PEM  string
+	ID           int64
+	Slug         string
+	PEM          string
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
 }
 
 var conversionCode = regexp.MustCompile(`^[a-zA-Z0-9_-]{20,128}$`)
