@@ -13,7 +13,6 @@ import (
 
 	"github.com/layercache/layercache/internal/artifact"
 	"github.com/layercache/layercache/internal/githubauth"
-	"golang.org/x/sync/singleflight"
 )
 
 const Integration = "ci-attestation"
@@ -63,7 +62,7 @@ type Registry struct {
 	observed    observations
 	diagnostics resolveDiagnostics
 	reads       chan struct{}
-	runs        singleflight.Group
+	runs        evidenceBatches
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {

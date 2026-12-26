@@ -204,8 +204,11 @@ records the proposal; implementation and actual-device savings remain open.
   shared reads and independent flushes. Bound server wait even on blocked
   I/O. Preserve fresh attempt, observation, signature and expiry checks.
   [Local HTTP timings](docs/ci-optimization/check-attestations.md#december-26-timing-evidence)
-  with injected delays improved from 3025 to 2325 ms median for three
-  siblings. [Resolver](internal/attest/batch_test.go) and [storage](internal/artifact/store_space_test.go)
+  with injected delays improved from 3025 to 2328 ms median for three
+  siblings after [#156](https://github.com/layercompute/layercache/pull/156)
+  isolated the [shared evidence deadline](internal/attest/batch.go).
+  A caller with only two seconds left no longer cuts off its sibling.
+  [Resolver](internal/attest/batch_test.go) and [storage](internal/artifact/store_space_test.go)
   tests passed three times under the race detector. Verify deployment and
   the next eligible live planner before claiming production savings.
 

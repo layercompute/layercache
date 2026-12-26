@@ -153,14 +153,15 @@ func (r *Registry) confirmCheck(ctx context.Context, e Expected, planner githuba
 		planner.RunID, planner.CheckRunID, planner.Commit, e.BaseSHA, e.TreeSHA, e.MergeSHA,
 		e.WorkflowSHA256, e.RunID, e.RunAttempt,
 	}, "\x00")
-	result, err, _ := r.runs.Do(key, func() (any, error) { return r.confirmRun(ctx, e, planner.Commit) })
+	run, err := r.runs.read(ctx, key, func(work context.Context) (runEvidence, error) {
+		return r.confirmRun(work, e, planner.Commit)
+	})
 	if err != nil {
 		return confirmedCheck{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return confirmedCheck{}, err
 	}
-	run := result.(runEvidence)
 	completed, err := run.page.validate(e, run.head, r.Policy, run.tools)
 	if err != nil {
 		return confirmedCheck{}, err

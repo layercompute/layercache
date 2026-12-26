@@ -1,6 +1,7 @@
 package attest
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
@@ -28,7 +29,7 @@ func evidenceResult(err error) string {
 	switch err {
 	case errInstallation:
 		return "installation"
-	case errGitHubRead, errGitHubResponse:
+	case errGitHubRead, errGitHubResponse, context.DeadlineExceeded, context.Canceled:
 		return "github_read"
 	case errObservation:
 		return "observation_binding"

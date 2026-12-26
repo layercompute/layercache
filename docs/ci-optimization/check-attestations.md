@@ -251,6 +251,13 @@ later and show a longer duration. The caller must bound its own wait and
 fall back to fresh execution. Relay allows five seconds including token
 acquisition and network time.
 
+[Shared GitHub reads](../../internal/attest/batch.go) have a separate
+four-second deadline starting when the batch begins. Joining a batch
+cannot extend its lifetime. Each HTTP request keeps its original deadline,
+so one slow upload cannot shorten another request’s wait. When all callers
+leave, the registry cancels and removes the batch. A later request always
+starts fresh after cancellation or completion.
+
 Up to five GitHub reads overlap within one planner batch. The registry
 still limits all batches to six simultaneous evidence reads. The latest
 workflow history is fetched last. There are no retries. Independent staging
@@ -281,7 +288,11 @@ by 500 ms and each staged sync by 100 ms. These are simulated delays.
 Three runs on [the previous version](https://github.com/layercompute/layercache/commit/44f74c26690f81fe7c3fdb59912e2cd8393d0b74)
 finished in 3026, 3025 and 3024 ms with six of nine receipts verified.
 The same experiment with overlapping reads and flushes finished in 2326,
-2325 and 2325 ms with nine of nine verified. The
+2325 and 2325 ms with nine of nine verified.
+After isolating caller deadlines, the same experiment took 2328, 2327
+and 2332 ms with nine of nine verified. A virtual clock test gives one
+caller two seconds and the other four. The first times out and the second
+finishes at 2.4 seconds using one inventory in either arrival order. The
 [flush test](../../internal/artifact/store_space_test.go) checks independent
 flushes and reserve rejection. Confirm live results with the next eligible
 planner and compare against fresh checks before claiming savings.

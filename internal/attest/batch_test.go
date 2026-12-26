@@ -26,6 +26,7 @@ type countedGitHub struct {
 	sessions  atomic.Int32
 	active    atomic.Int32
 	overLimit atomic.Bool
+	latency   time.Duration
 }
 
 func (api *countedGitHub) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
@@ -40,7 +41,11 @@ func (api *countedGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 		api.overLimit.Store(true)
 	}
 	api.reads.Add(1)
-	time.Sleep(time.Millisecond) // virtual time lets all requests overlap
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-time.After(api.latency):
+	}
 	return api.fakeGitHub.RoundTrip(req)
 }
 
@@ -59,7 +64,7 @@ func siblingFixture(t *testing.T) (Expected, Policy, *countedGitHub, jobs, []Exp
 		p.Labels[name] = []string{"linux-" + name}
 		p.Steps[name] = map[string]int{"Build": 1, "Proof": 1}
 	}
-	api := &countedGitHub{fakeGitHub: githubFixture(e, time.Now().UTC().Add(-time.Minute), fixtureTools(), workflow)}
+	api := &countedGitHub{latency: time.Millisecond, fakeGitHub: githubFixture(e, time.Now().UTC().Add(-time.Minute), fixtureTools(), workflow)}
 	var page jobs
 	if err := json.Unmarshal([]byte(api.fakeGitHub[jobsPath]), &page); err != nil {
 		t.Fatal(err)
@@ -93,7 +98,8 @@ func siblingFixture(t *testing.T) (Expected, Policy, *countedGitHub, jobs, []Exp
 	return e, p, api, page, checks
 }
 
-func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, page jobs, checks []Expected) {
+func observedPlanner(t *testing.T, e Expected, p Policy, api *countedGitHub) (*Registry, githubauth.ActionsIdentity) {
+	t.Helper()
 	r := &Registry{Policy: p, GitHub: api, reads: make(chan struct{}, 6)}
 	planner := githubauth.ActionsIdentity{Commit: mainSHA, RunID: "112233", CheckRunID: "445566"}
 	err := r.observed.record(binding{project: e.Project, repository: e.Repository, repositoryID: e.RepositoryID, workflow: p.Workflow,
@@ -102,6 +108,54 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, p
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r, planner
+}
+
+func TestSiblingDeadlinesAreIndependent(t *testing.T) {
+	for _, firstShort := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			e, p, api, page, checks := siblingFixture(t)
+			api.fakeGitHub[jobsPath] = string(marshal(t, page))
+			api.latency = 800 * time.Millisecond // three waves take 2.4s
+			r, planner := observedPlanner(t, e, p, api)
+			start := time.Now()
+			// A slow upload left one request only two seconds for evidence.
+			short, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			full, stop := context.WithTimeout(t.Context(), 4*time.Second)
+			defer stop()
+			call := func(ctx context.Context, check Expected) <-chan error {
+				done := make(chan error, 1)
+				go func() {
+					_, err := r.confirmCheck(ctx, check, planner)
+					done <- err
+				}()
+				synctest.Wait()
+				return done
+			}
+			var limited, sibling <-chan error
+			if firstShort {
+				limited = call(short, checks[0])
+				sibling = call(full, checks[1])
+			} else {
+				sibling = call(full, checks[1])
+				limited = call(short, checks[0])
+			}
+			if err := <-limited; err != context.DeadlineExceeded || time.Since(start) != 2*time.Second {
+				t.Errorf("short request finished at %v with %v", time.Since(start), err)
+			}
+			if err := <-sibling; err != nil || time.Since(start) != 2400*time.Millisecond {
+				t.Errorf("sibling finished at %v with %v", time.Since(start), err)
+			}
+			if api.sessions.Load() != 1 || api.reads.Load() != 10 {
+				t.Fatal("deadlines split the shared evidence batch")
+			}
+		})
+	}
+}
+
+func testSiblingChecks(t *testing.T, e Expected, p Policy, api *countedGitHub, page jobs, checks []Expected) {
+	r, planner := observedPlanner(t, e, p, api)
 	batch := func(invalid string) {
 		t.Helper()
 		api.fakeGitHub[jobsPath] = string(marshal(t, page))
@@ -330,4 +384,79 @@ func TestResolverStopsWaitingButKeepsAdmissionUntilWorkerExits(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("handler waited for stalled provider after cancellation")
 	}
+}
+
+func TestEvidenceBudgetCannotBeExtendedByLateWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var batches evidenceBatches
+		start := time.Now()
+		read := func(ctx context.Context) (runEvidence, error) {
+			<-ctx.Done()
+			// A late success from the provider must still fail closed.
+			return runEvidence{head: head}, nil
+		}
+		done := make(chan error, 2)
+		join := func() {
+			_, err := batches.read(t.Context(), "same", read)
+			done <- err
+		}
+		go join()
+		time.Sleep(3 * time.Second)
+		go join()
+		for range 2 {
+			if err := <-done; err != context.DeadlineExceeded || time.Since(start) != 4*time.Second {
+				t.Fatal("late caller renewed or accepted expired evidence", time.Since(start), err)
+			}
+		}
+	})
+}
+
+func TestEvidenceBatchCancelsWhenAbandoned(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var batches evidenceBatches
+		abandoned, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		old := make(chan error, 1)
+		release := make(chan struct{})
+		stopped := make(chan struct{})
+		go func() {
+			_, err := batches.read(abandoned, "same", func(ctx context.Context) (runEvidence, error) {
+				<-ctx.Done()
+				close(stopped)
+				<-release
+				return runEvidence{}, nil
+			})
+			old <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("abandoned evidence kept running")
+		}
+		// The replacement must survive the old transport's late return.
+		var reads atomic.Int32
+		read := func(ctx context.Context) (runEvidence, error) {
+			reads.Add(1)
+			time.Sleep(time.Second)
+			return runEvidence{head: head}, nil
+		}
+		done := make(chan bool, 2)
+		join := func() {
+			run, err := batches.read(t.Context(), "same", read)
+			done <- err == nil && run.head == head
+		}
+		go join()
+		synctest.Wait()
+		close(release)
+		if <-old != context.Canceled {
+			t.Fatal("abandoned caller received a result")
+		}
+		go join()
+		if !<-done || !<-done || reads.Load() != 1 {
+			t.Fatal("replacement evidence was lost or read twice")
+		}
+	})
 }
