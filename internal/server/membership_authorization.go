@@ -10,6 +10,9 @@ import (
 // A signed token cannot retain privileges removed from a GitHub member after
 // issuance. Database failures deny access; token capabilities remain an upper bound.
 func (server *Server) currentMembershipAllows(ctx context.Context, claims access.Claims, required access.Capability) bool {
+	if claims.Fleet != nil {
+		return server.fleetCurrent != nil && required != access.CapabilityAdmin && claims.Allows(required) && server.fleetCurrent(ctx, claims)
+	}
 	if claims.SnapshotScope != nil {
 		return server.currentSnapshotAllows(claims, required)
 	}

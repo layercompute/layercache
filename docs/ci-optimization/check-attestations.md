@@ -111,8 +111,7 @@ can activate these routes.
 {
   "checkAttestations": {
     "deploymentFile": "/etc/layercache/checks/deployment.json",
-    "signerSeedFile": "/etc/layercache/checks/signer.seed",
-    "githubReadTokenFile": "/etc/layercache/checks/github-read"
+    "signerSeedFile": "/etc/layercache/checks/signer.seed"
   }
 }
 ```
@@ -124,8 +123,15 @@ main default ref must match the same managed operator project. Invalid
 signing configuration prevents startup. Keep the seed separate from session
 keys and ordinary cache credentials. Pin only the public key in the planner.
 
-Provide a dedicated fine-grained GitHub credential restricted to this
-repository with read access to Actions, Contents and Pull requests. The
+Configure the [GitHub App](../github-app.md) on the same portal and use
+**Verify & connect** for this one project. Until then only observation works.
+Each planner batch opens a fresh single-repository installation session.
+The portal rechecks the connection before signing and returning a receipt.
+An installation lookup and a token request add two GitHub calls per batch.
+No planner or policy changes are required.
+
+An existing explicit `checkAttestations.githubReadTokenFile` selects the
+legacy dedicated reader and takes precedence over the App. Its
 reader loads its protected file on demand, sends only GET requests to the
 configured repository at `api.github.com` and follows no redirects. A missing
 file leaves PR observation available. Issuance and lookup require successful

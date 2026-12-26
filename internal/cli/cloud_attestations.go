@@ -21,8 +21,8 @@ type cloudAttestations struct {
 	GitHubReadTokenFile string `json:"githubReadTokenFile"`
 }
 
-func (f cloudAttestations) open(ctx context.Context, cfg portal.Config) (http.Handler, *artifact.Store, error) {
-	if !filepath.IsAbs(f.DeploymentFile) || !filepath.IsAbs(f.SignerSeedFile) || !filepath.IsAbs(f.GitHubReadTokenFile) ||
+func (f cloudAttestations) open(ctx context.Context, cfg portal.Config, gateway *portal.Portal) (http.Handler, *artifact.Store, error) {
+	if !filepath.IsAbs(f.DeploymentFile) || !filepath.IsAbs(f.SignerSeedFile) || (f.GitHubReadTokenFile != "" && !filepath.IsAbs(f.GitHubReadTokenFile)) ||
 		filepath.Clean(f.SignerSeedFile) == filepath.Clean(f.GitHubReadTokenFile) {
 		return nil, nil, errors.New("check attestations require distinct absolute protected file paths")
 	}
@@ -56,7 +56,16 @@ func (f cloudAttestations) open(ctx context.Context, cfg portal.Config) (http.Ha
 	if err != nil {
 		return nil, nil, err
 	}
-	reader := githubCheckReader{repository: p.Repository, tokenFile: f.GitHubReadTokenFile, transport: http.DefaultTransport}
+	var reader http.RoundTripper
+	switch {
+	case f.GitHubReadTokenFile != "":
+		reader = githubCheckReader{repository: p.Repository, tokenFile: f.GitHubReadTokenFile, transport: http.DefaultTransport}
+	case (cfg.App != nil || cfg.AppSetup != nil) && gateway != nil:
+		reader = gateway.ConfigureCheckReader(p.Project, p.Repository, p.RepositoryID)
+	default:
+		store.Close()
+		return nil, nil, errors.New("check attestations require a GitHub App or explicit reader")
+	}
 	handler, err := attest.NewHandler(data, store, reader, ed25519.NewKeyFromSeed(seed))
 	if err != nil {
 		store.Close()

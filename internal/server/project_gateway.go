@@ -29,6 +29,7 @@ import (
 // from untrusted request fields. Each project retains its own signing secret,
 // persistence, quota and membership policy. Origin is the shared HTTPS origin.
 type ProjectGatewayConfig struct {
+	FleetCurrent                func(context.Context, access.Claims) bool
 	PreserveExistingMemberships bool
 	Authority                   ProjectAuthority
 	StoragePool                 StoragePoolConfig
@@ -40,15 +41,16 @@ type ProjectGatewayConfig struct {
 }
 
 type ProjectGateway struct {
-	mu        sync.RWMutex
-	origin    string
-	authority ProjectAuthority
-	closed    bool
-	pool      StoragePoolConfig
-	projects  map[string]*Server
-	aliases   map[string]*Server
-	registry  *httputil.ReverseProxy
-	telemetry *telemetry.Runtime
+	fleetCurrent func(context.Context, access.Claims) bool
+	mu           sync.RWMutex
+	origin       string
+	authority    ProjectAuthority
+	closed       bool
+	pool         StoragePoolConfig
+	projects     map[string]*Server
+	aliases      map[string]*Server
+	registry     *httputil.ReverseProxy
+	telemetry    *telemetry.Runtime
 }
 
 var projectAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -83,7 +85,7 @@ func NewProjectGateway(ctx context.Context, cfg ProjectGatewayConfig) (_ *Projec
 	if (len(cfg.Projects) == 0 && cfg.Authority == nil) || len(cfg.Projects) > 128 {
 		return nil, errors.New("gateway requires 1 to 128 projects")
 	}
-	gateway := &ProjectGateway{projects: map[string]*Server{}, aliases: map[string]*Server{}, pool: cfg.StoragePool, origin: cfg.Origin, authority: cfg.Authority}
+	gateway := &ProjectGateway{fleetCurrent: cfg.FleetCurrent, projects: map[string]*Server{}, aliases: map[string]*Server{}, pool: cfg.StoragePool, origin: cfg.Origin, authority: cfg.Authority}
 	defer func() {
 		if err != nil {
 			_ = gateway.Close()
@@ -130,6 +132,7 @@ func NewProjectGateway(ctx context.Context, cfg ProjectGatewayConfig) (_ *Projec
 		if openErr != nil {
 			return nil, fmt.Errorf("open project %s: %w", alias, openErr)
 		}
+		instance.fleetCurrent = cfg.FleetCurrent
 		instance.storagePool = cfg.StoragePool
 		gateway.projects[project.ProjectID], gateway.aliases[alias] = instance, instance
 		secrets[project.LocalToken] = true
@@ -255,6 +258,7 @@ func (gateway *ProjectGateway) addProject(ctx context.Context, alias string, cfg
 	if err != nil {
 		return err
 	}
+	instance.fleetCurrent = gateway.fleetCurrent
 	instance.storagePool = gateway.pool
 	gateway.projects[cfg.ProjectID], gateway.aliases[alias] = instance, instance
 	return nil

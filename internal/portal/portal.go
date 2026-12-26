@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/layercache/layercache/internal/access"
@@ -32,6 +33,7 @@ import (
 	"github.com/layercache/layercache/internal/config"
 	"github.com/layercache/layercache/internal/dashboard"
 	"github.com/layercache/layercache/internal/execution"
+	"github.com/layercache/layercache/internal/githubapp"
 	"github.com/layercache/layercache/internal/githubauth"
 	"github.com/layercache/layercache/internal/measurement"
 	"github.com/layercache/layercache/internal/server"
@@ -41,6 +43,9 @@ import (
 var assets embed.FS
 
 type Config struct {
+	AppSetup                *AppSetup
+	App                     *githubapp.App
+	Fleet                   *FleetConfig
 	PasswordAccountsFile    string
 	DashboardCostsFile      string
 	Origin                  string
@@ -65,16 +70,19 @@ type Config struct {
 	RegistryPassword        string
 }
 type Portal struct {
-	passwords *passwordStore
-	cfg       Config
-	store     *Store
-	gateway   *server.ProjectGateway
-	aead      cipher.AEAD
-	client    *http.Client
-	mux       *http.ServeMux
-	authority string
-	secure    bool
-	creators  map[string]struct{}
+	appReaderProject string
+	app              atomic.Pointer[githubapp.App]
+	registration     appRegistration
+	passwords        *passwordStore
+	cfg              Config
+	store            *Store
+	gateway          *server.ProjectGateway
+	aead             cipher.AEAD
+	client           *http.Client
+	mux              *http.ServeMux
+	authority        string
+	secure           bool
+	creators         map[string]struct{}
 }
 
 // ValidateTeamCreatorIDs keeps beta admission bound to GitHub's immutable
@@ -105,6 +113,12 @@ func ValidateOrigin(value string) error {
 	return nil
 }
 func New(ctx context.Context, cfg Config) (*Portal, error) {
+	if cfg.AppSetup != nil && !cfg.AppSetup.valid(cfg) {
+		return nil, errors.New("invalid GitHub App operator setup")
+	}
+	if !cfg.Fleet.valid() || cfg.Fleet != nil && (cfg.App == nil && cfg.AppSetup == nil || !strings.HasPrefix(cfg.Origin, "https://")) {
+		return nil, errors.New("invalid LayerFleet project pairings or missing HTTPS GitHub App")
+	}
 	if err := ValidateOrigin(cfg.Origin); err != nil {
 		return nil, err
 	}
@@ -188,7 +202,13 @@ func New(ctx context.Context, cfg Config) (*Portal, error) {
 		creators[id] = struct{}{}
 	}
 	p := &Portal{passwords: passwords, cfg: cfg, store: store, aead: aead, authority: origin.Host, secure: origin.Scheme == "https", creators: creators, mux: http.NewServeMux(), client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	p.gateway, err = server.NewProjectGateway(ctx, server.ProjectGatewayConfig{Origin: cfg.Origin, Authority: store, StoragePool: cfg.StoragePool, RegistryURL: cfg.RegistryURL, RegistryUsername: cfg.RegistryUsername, RegistryPassword: cfg.RegistryPassword})
+	p.app.Store(cfg.App)
+	p.registration.transport = http.DefaultTransport
+	if err := p.loadRegistration(ctx); err != nil {
+		store.Close()
+		return nil, err
+	}
+	p.gateway, err = server.NewProjectGateway(ctx, server.ProjectGatewayConfig{FleetCurrent: p.fleetCurrent, Origin: cfg.Origin, Authority: store, StoragePool: cfg.StoragePool, RegistryURL: cfg.RegistryURL, RegistryUsername: cfg.RegistryUsername, RegistryPassword: cfg.RegistryPassword})
 	if err != nil {
 		store.Close()
 		return nil, err
@@ -241,7 +261,11 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	formAction := ""
+	if setup := p.cfg.AppSetup; setup != nil && p.app.Load() == nil {
+		formAction = " " + setup.formURL()
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"+formAction)
 	if r.Host != p.authority {
 		http.Error(w, "invalid cloud host", 403)
 		return
@@ -302,6 +326,13 @@ func (p *Portal) routes() {
 	p.mux.Handle("POST /api/teams/{team}/invitations", p.auth(p.invite))
 	p.mux.Handle("POST /api/invitations/{invite}/accept", p.auth(p.accept))
 	p.mux.Handle("GET /api/projects/{project}/snapshot", p.auth(p.projectSnapshot))
+	p.mux.Handle("POST /api/teams/{team}/integrations/manifest", p.auth(p.beginRegistration))
+	p.mux.Handle("GET /auth/github-app/{team}", p.auth(p.finishRegistration))
+	p.mux.Handle("GET /api/teams/{team}/integrations", p.auth(p.integrations))
+	p.mux.Handle("POST /api/teams/{team}/integrations", p.auth(p.changeIntegration))
+	if p.cfg.Fleet != nil {
+		p.mux.HandleFunc("POST /v1/layerfleet/grants", p.fleetGrant)
+	}
 	p.mux.Handle("GET /api/teams/{team}/usage", p.auth(p.teamUsage))
 	p.mux.Handle("POST /api/projects/{project}/prune", p.auth(p.pruneProject))
 	p.mux.Handle("GET /api/projects/{project}/capacity", p.auth(p.projectCapacity))
@@ -373,18 +404,24 @@ func (p *Portal) auth(next func(http.ResponseWriter, *http.Request, Session)) ht
 	})
 }
 func (p *Portal) encrypt(value string) string {
+	return p.seal(value, p.cfg.Origin)
+}
+func (p *Portal) seal(value, purpose string) string {
 	nonce := make([]byte, p.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		panic("system random source unavailable")
 	}
-	return base64.RawURLEncoding.EncodeToString(p.aead.Seal(nonce, nonce, []byte(value), []byte(p.cfg.Origin)))
+	return base64.RawURLEncoding.EncodeToString(p.aead.Seal(nonce, nonce, []byte(value), []byte(purpose)))
 }
 func (p *Portal) decrypt(value string) (string, error) {
+	return p.unseal(value, p.cfg.Origin)
+}
+func (p *Portal) unseal(value, purpose string) (string, error) {
 	data, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(data) < p.aead.NonceSize() {
 		return "", ErrDenied
 	}
-	decoded, err := p.aead.Open(nil, data[:p.aead.NonceSize()], data[p.aead.NonceSize():], []byte(p.cfg.Origin))
+	decoded, err := p.aead.Open(nil, data[:p.aead.NonceSize()], data[p.aead.NonceSize():], []byte(purpose))
 	return string(decoded), err
 }
 func (p *Portal) beginLogin(w http.ResponseWriter, r *http.Request) {

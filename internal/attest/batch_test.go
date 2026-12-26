@@ -1,6 +1,7 @@
 package attest
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -15,7 +16,13 @@ import (
 
 type countedGitHub struct {
 	fakeGitHub
-	reads atomic.Int32
+	reads    atomic.Int32
+	sessions atomic.Int32
+}
+
+func (api *countedGitHub) BeginEvidence(context.Context) (http.RoundTripper, func(context.Context) bool, error) {
+	api.sessions.Add(1)
+	return api, func(context.Context) bool { return true }, nil
 }
 
 func (api *countedGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -80,6 +87,7 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 		t.Helper()
 		api.fakeGitHub[jobsPath] = string(marshal(t, page))
 		api.reads.Store(0)
+		api.sessions.Store(0)
 		done := make(chan bool, len(checks))
 		for _, check := range checks {
 			go func() {
@@ -92,6 +100,9 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 				t.Error("one check affected a sibling verdict")
 			}
 		}
+		if api.sessions.Load() != 1 {
+			t.Fatal("sibling checks did not share one installation session")
+		}
 		if got := api.reads.Load(); got != 10 {
 			t.Fatalf("expected one fresh inventory, got %d GitHub reads", got)
 		}
@@ -99,6 +110,7 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 	batch("")
 	// Simultaneous requests from distinct planner jobs must read separately.
 	api.reads.Store(0)
+	api.sessions.Store(0)
 	done := make(chan error, 2)
 	for _, id := range []string{"445566", "445567"} {
 		other := planner
@@ -112,6 +124,9 @@ func testSiblingChecks(t *testing.T, e Expected, p Policy) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if api.sessions.Load() != 2 {
+		t.Fatal("distinct planners shared one installation session")
 	}
 	if got := api.reads.Load(); got != 20 {
 		t.Fatalf("distinct planners made %d reads, want 20", got)

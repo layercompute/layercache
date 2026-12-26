@@ -22,7 +22,15 @@ const (
 	CapabilityAdmin Capability = "admin"
 )
 
+// FleetScope requires a live dashboard opt-in. The native key is mandatory
+// for archived Xcode inputs. Gradle itself determines task keys.
+type FleetScope struct {
+	Revision  string `json:"revision"`
+	NativeKey string `json:"nativeKey,omitempty"`
+}
+
 type Claims struct {
+	Fleet          *FleetScope        `json:"fleet,omitempty"`
 	SnapshotScope  *SnapshotScope     `json:"snapshotScope,omitempty"`
 	Execution      *execution.Context `json:"execution,omitempty"`
 	Subject        string             `json:"sub"`
@@ -131,6 +139,13 @@ func normalizeClaims(claims Claims, now time.Time) (Claims, error) {
 	claims.WorkspaceID = strings.TrimSpace(claims.WorkspaceID)
 	if claims.Subject == "" || claims.Project == "" || claims.ExpiresAt.IsZero() || !claims.ExpiresAt.After(now) {
 		return Claims{}, ErrInvalidToken
+	}
+	if f := claims.Fleet; f != nil {
+		if claims.SnapshotScope != nil || claims.Git != nil || claims.Execution != nil || claims.ExpiresAt.Sub(now) > SnapshotCapabilityLifetime ||
+			!strings.HasPrefix(claims.Subject, "layerfleet:") || f.Revision == "" || claims.RunID == "" || claims.SourceCommit == "" || claims.RepositoryID == "" || claims.Compatibility == "" || claims.Allows(CapabilityAdmin) ||
+			!(claims.Integration == "turbo" && snapshotNativePattern.MatchString(f.NativeKey) || claims.Integration == "gradle" && f.NativeKey == "") {
+			return Claims{}, ErrInvalidToken
+		}
 	}
 	if claims.SnapshotScope != nil && !validSnapshotClaims(claims, now) {
 		return Claims{}, ErrInvalidToken

@@ -65,6 +65,8 @@ function snapshot(period:string){
  if(operationReportsUnavailable){report.operationReportsUnavailable=true;delete report.operationReports;}
  return data;
 }
+let appRegistered=false;
+const connection={project:'phone',repository:'example/phone-app',repositoryId:'123',pairedFleetProjectId:'mobile',revision:'',installationId:99,accountId:55,xcode:false,gradle:false};
 const server=createServer(async(request,response)=>{
  const url=new URL(request.url!,origin||'http://fixture');if(request.method!=='GET')mutations.push({method:request.method!,path:url.pathname});
  if(url.pathname==='/'||/^\/(projects|teams)\//.test(url.pathname)||url.pathname==='/app.js'||url.pathname==='/style.css'){
@@ -74,6 +76,26 @@ const server=createServer(async(request,response)=>{
  if(url.pathname==='/auth/password'&&request.method==='POST'){let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);assert.equal(body.email,'alternate@example.com');assert.equal(body.password,'synthetic-password');alternateAccount=true;signedIn=true;json(response,undefined,204);return;}
  if(url.pathname==='/api/session'){if(!signedIn){json(response,{error:'Unauthorized'},401);return;}json(response,{user:alternateAccount?{id:'second-fixture',login:'alternate-user'}:{id:'fixture',login:'ux-user'},csrfToken:'synthetic-csrf',cloudOrigin:origin,authMethod:'password',passwordChangeRequired:false,canChangePassword:true,canManageGitHub:false,canCreateTeam:false,teams:alternateAccount?[{id:'alternate-team',name:'Another team',role:'reader',kind:'team',operatorManaged:true}]:[{id:'engineering',name:'Engineering',role:'admin',kind:'team',operatorManaged:true}],projects:alternateAccount?[{id:'alternate',teamId:'alternate-team',name:'Another project',repository:'example/alternate',role:'reader',operatorManaged:true}]:projects,invitations:[]});return;}
  if(url.pathname==='/api/public-config'){json(response,{githubClientId:'',passwordLogin:true});return;}
+ if(url.pathname==='/api/teams/engineering/integrations/manifest'){
+  assert.equal(request.method,'POST');assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');
+  json(response,{action:origin+'/fixture-registration?state=fixture',manifest:{public:true,name:'Fixture'}});return;
+ }
+ if(url.pathname==='/fixture-registration'){
+  assert.equal(request.method,'POST');assert.equal(url.searchParams.get('state'),'fixture');
+  let raw='';for await(const chunk of request)raw+=chunk;
+  assert.deepEqual(JSON.parse(new URLSearchParams(raw).get('manifest')!),{public:true,name:'Fixture'});
+  appRegistered=true;response.writeHead(303,{Location:'/teams/engineering/settings'});response.end();return;
+ }
+ if(url.pathname==='/api/teams/engineering/integrations'){
+  if(request.method==='GET'){
+   json(response,{registrationOrganization:appRegistered?'':'example',installUrl:appRegistered?'https://github.com/apps/fixture/installations/new':'',projects:[connection]});return;
+  }
+  assert.equal(request.headers['x-csrf-token'],'synthetic-csrf');let raw='';for await(const chunk of request)raw+=chunk;
+  const input=JSON.parse(raw);assert.equal(input.project,connection.project);assert.equal(input.revision,connection.revision);
+  connection.revision=input.action==='disconnect'?'':String(mutations.length);
+  connection.xcode=input.xcode??false;connection.gradle=input.gradle??false;
+  json(response,undefined,204);return;
+ }
  if(url.pathname==='/api/teams/engineering/usage'){json(response,{projectCount:2,allocatedCacheBytes:10*1024**3,allocationComplete:true});return;}
  if(url.pathname==='/api/projects/phone/capacity'){
   if(request.method==='GET'){json(response,capacity());return;}
@@ -337,6 +359,25 @@ try{
   capacityCanChange=false;await page.getByRole('button',{name:'Refresh',exact:true}).click();
   const capacity=page.getByRole('region',{name:'Cache capacity',exact:true});await capacity.getByText('An administrator can adjust this limit.',{exact:true}).waitFor();
   assert.equal(await capacity.getByRole('button',{name:'Save cache limit',exact:true}).count(),0);capacityCanChange=true;
+ });
+ await check('operator registration and independent project build controls',async()=>{
+  await page.goto(origin+'/teams/engineering/settings');
+  await expect(page.getByRole('button',{name:'Register on GitHub'})).toBeVisible();
+  await expect(page.locator('.connections')).toContainText('Any account');
+  await expect(page.locator('.connections')).toContainText('read-only');
+  await page.getByRole('button',{name:'Register on GitHub'}).click();
+  await expect(page.getByRole('link',{name:/Install or configure/})).toHaveAttribute('href','https://github.com/apps/fixture/installations/new');
+  await page.getByRole('button',{name:'Verify & connect'}).click();
+  const xcode=page.getByRole('button',{name:'Xcode cache for example/phone-app'});
+  const gradle=page.getByRole('button',{name:'Gradle cache for example/phone-app'});
+  await expect(xcode).toHaveAttribute('aria-pressed','false');await xcode.click();
+  await expect(xcode).toHaveAttribute('aria-pressed','true');await expect(gradle).toHaveAttribute('aria-pressed','false');
+  await gradle.click();await expect(gradle).toHaveAttribute('aria-pressed','true');await expect(xcode).toHaveAttribute('aria-pressed','true');
+  const before=page.viewportSize()!;await page.setViewportSize({width:375,height:812});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Settings overflow at phone width');
+  await page.screenshot({path:path.join(output,'connections.png'),fullPage:true});await page.setViewportSize(before);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Disconnect',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Verify & connect'})).toBeVisible();await expect(xcode).toHaveCount(0);
  });
  await check('explicit project deep links win over the default project',async()=>{
   await page.goto(origin+'/projects/library/overview');await summary().waitFor();assert.equal(await page.locator('main h1').innerText(),'Library');

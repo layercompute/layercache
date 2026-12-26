@@ -53,6 +53,7 @@ type Server struct {
 	verifyWarnings    verificationWarningLimiter
 	turboRedirects    *turboRedirectGuard
 	projectAuthority  ProjectAuthority
+	fleetCurrent      func(context.Context, access.Claims) bool
 	storagePool       StoragePoolConfig
 	config            config.Config
 	runtimeLock       *runtimeDirectoryLock
