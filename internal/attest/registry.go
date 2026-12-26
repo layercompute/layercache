@@ -56,11 +56,12 @@ type Registry struct {
 	Signer    ed25519.PrivateKey
 	PublicKey ed25519.PublicKey
 	// GitHub is a server-owned authenticated transport, never a request option.
-	GitHub   http.RoundTripper
-	OIDC     *githubauth.OIDCVerifier
-	observed observations
-	reads    chan struct{}
-	runs     singleflight.Group
+	GitHub      http.RoundTripper
+	OIDC        *githubauth.OIDCVerifier
+	observed    observations
+	diagnostics resolveDiagnostics
+	reads       chan struct{}
+	runs        singleflight.Group
 }
 
 func (p Policy) coordinate(e Expected) (artifact.Key, error) {
@@ -89,10 +90,15 @@ func (r *Registry) Lookup(ctx context.Context, token string, e Expected, maxAge 
 }
 
 func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge time.Duration, issue bool) ([]byte, error) {
+	trace := resolveTrace{start: time.Now(), result: "policy"}
+	if issue {
+		defer func() { r.diagnostics.report(trace, errors.Is(ctx.Err(), context.DeadlineExceeded)) }()
+	}
 	key, err := r.Policy.coordinate(e)
 	if err != nil {
 		return nil, err
 	}
+	trace.result = "unavailable"
 	if r.Store == nil || r.OIDC == nil || r.GitHub == nil || len(r.PublicKey) != ed25519.PublicKeySize || token == "" || maxAge <= 0 || maxAge > MaxAge {
 		return nil, errors.New("attestation registry unavailable")
 	}
@@ -102,7 +108,10 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 	if issue {
 		op = "resolve"
 	}
+	trace.result = "planner"
+	started := time.Now()
 	id, err := r.OIDC.Verify(ctx, token, githubauth.ProjectAudience(e.Project)+"/attestations/v1/"+op, time.Now())
+	trace.oidc = time.Since(started)
 	const main = "refs/heads/main"
 	if err != nil || !r.Policy.matchesSubject(id, "ref:"+main) || id.EventName != "push" ||
 		id.Ref != main || !gitSHA.MatchString(id.Commit) || id.WorkflowRef != e.Repository+"/"+r.Policy.Workflow+"@"+main ||
@@ -110,25 +119,36 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 		(id.RunnerEnvironment != "github-hosted" && id.RunnerEnvironment != "self-hosted") || id.RunnerEnvironment != r.Policy.RunnerEnvironment {
 		return nil, errPlanner
 	}
+	trace.check = e.Check // policy and planner are verified
+	trace.result = "observation_missing"
 	if !r.observed.hasAttempt(e, time.Now()) {
 		return nil, artifact.ErrNotFound
 	}
+	started = time.Now()
 	check, err := r.confirmCheck(ctx, e, id)
+	trace.evidence = time.Since(started)
 	if err != nil {
+		trace.result = evidenceResult(err)
 		return nil, err
 	}
+	trace.result = "connection"
 	if check.current != nil && !check.current(ctx) {
 		return nil, artifact.ErrNotFound
 	}
 	completed := check.completed
+	trace.result = "load"
+	started = time.Now()
 	data, err := r.load(ctx, key)
+	trace.load = time.Since(started)
 	missing := errors.Is(err, artifact.ErrNotFound)
 	if missing && issue && len(r.Signer) == ed25519.PrivateKeySize {
+		trace.result = "issue"
 		data, err = encode(r.Signer, Predicate{e, "success", completed.UTC(), completed.UTC().Add(MaxAge)})
 	}
 	if err != nil {
 		return nil, err
 	}
+	trace.result = "verify"
 	p, err := Verify(data, r.PublicKey, e, time.Now(), maxAge)
 	if err != nil {
 		return nil, err
@@ -137,15 +157,25 @@ func (r *Registry) resolve(ctx context.Context, token string, e Expected, maxAge
 		return nil, errors.New("job completion does not match GitHub")
 	}
 	if missing {
-		if _, _, err = r.Store.PutVerified(ctx, key, artifact.Metadata{}, bytes.NewReader(data), hash(data)); err != nil {
+		trace.result = "store"
+		started = time.Now()
+		_, _, err = r.Store.PutVerified(ctx, key, artifact.Metadata{}, bytes.NewReader(data), hash(data))
+		trace.store = time.Since(started)
+		if err != nil {
 			return nil, err
 		}
 	}
+	trace.result = "context"
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	trace.result = "connection"
 	if check.current != nil && !check.current(ctx) {
 		return nil, artifact.ErrNotFound
+	}
+	trace.result = "hit"
+	if missing {
+		trace.result = "issued"
 	}
 	return data, nil
 }

@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -240,8 +242,23 @@ func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
 	}
 	page.Jobs[2].Steps[0].Conclusion = "skipped"
 	api[jobsPath] = string(marshal(t, page))
-	if _, err := r.Resolve(ctx, token, second, time.Hour); err == nil {
-		t.Fatal("skipped step accepted on hit")
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(prev)
+	for range 3 {
+		req := httptest.NewRequest("POST", ResolvePath, bytes.NewReader(marshal(t, second)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		if w.Code != 404 || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("skipped step on a stored receipt must return an opaque miss")
+		}
+	}
+	line := regexp.MustCompile(`check_attestation_resolve check="typecheck" result=step deadline=false oidc_ms=[0-9]+ evidence_ms=[0-9]+ load_ms=0 store_ms=0 total_ms=[0-9]+$`)
+	if strings.Count(logs.String(), "\n") != 1 || !line.MatchString(strings.TrimSpace(logs.String())) {
+		t.Fatal("expected one bounded operator step diagnostic")
 	}
 	if _, err := r.Resolve(ctx, token, e, time.Hour); err != nil {
 		t.Fatal("unrelated eligible check lost", err)
@@ -256,5 +273,30 @@ func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
 	server.ServeHTTP(w, req)
 	if w.Code != 503 || w.Body.Len() != 0 {
 		t.Fatal("overloaded signer did not fail closed")
+	}
+}
+
+func TestResolveDiagnosticsBounded(t *testing.T) {
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(prev)
+	r := &Registry{}
+	e := example()
+	e.Check = "unconfigured-canary"
+	_, _ = r.Resolve(t.Context(), "opaque-token", e, MaxAge)
+	if !strings.Contains(logs.String(), `check="" result=policy`) || strings.Contains(logs.String(), e.Check) || strings.Contains(logs.String(), "opaque-token") {
+		t.Fatal("untrusted request reached operator output")
+	}
+	for i := range 100 {
+		r.diagnostics.report(resolveTrace{start: time.Now(), check: fmt.Sprint(i), result: "issued"}, false)
+	}
+	if len(r.diagnostics.seen) != 64 || strings.Count(logs.String(), "\n") != 64 {
+		t.Fatal("operator samples exceeded the window budget")
+	}
+	r.diagnostics.until = time.Now().Add(-time.Second)
+	r.diagnostics.report(resolveTrace{start: time.Now(), check: "0", result: "issued"}, false)
+	if len(r.diagnostics.seen) != 1 || strings.Count(logs.String(), "\n") != 65 {
+		t.Fatal("operator sampling failed to resume")
 	}
 }
