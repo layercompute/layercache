@@ -212,6 +212,41 @@ func TestCloudHeadChecksObjectMetadataWithoutReading(t *testing.T) {
 	}
 }
 
+func TestCloudCorruptReadPreservesRepairedBlob(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		t.Run(fmt.Sprintf("alias=%t", alias), func(t *testing.T) {
+			f := newDirectFixture(t, 64<<10)
+			ctx := t.Context()
+			payload := []byte("repair without replacing the entry")
+			entry := f.put(t, f.key, artifact.Metadata{}, payload)
+			f.objects.mutex.Lock()
+			delete(f.objects.objects, f.store.blobKey(entry.Digest))
+			f.objects.mutex.Unlock()
+			broken, _, err := f.store.Get(ctx, f.key)
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("Get with missing object = %v", err)
+			}
+			repairKey := f.key
+			if alias {
+				repairKey.Native += "-alias"
+			}
+			f.put(t, repairKey, artifact.Metadata{}, payload)
+			if err := f.store.DeleteIfCurrent(ctx, broken); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stale retirement after repair = %v", err)
+			}
+			got, body, err := f.store.Get(ctx, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+			data, err := io.ReadAll(body)
+			if err != nil || !bytes.Equal(data, payload) || got.CloudEntryID != broken.CloudEntryID {
+				t.Fatalf("repaired publication did not survive: %v", err)
+			}
+		})
+	}
+}
+
 func TestCloudCorruptReadRetiresOnlyObservedPublication(t *testing.T) {
 	f := newDirectFixture(t, 64<<10)
 	ctx := t.Context()

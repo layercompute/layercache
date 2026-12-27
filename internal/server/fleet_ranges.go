@@ -91,7 +91,7 @@ func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage 
 	defer close(stage.ready)
 	entry, body, err := s.store.Get(ctx, key)
 	if errors.Is(err, artifact.ErrCorrupt) {
-		s.retireFleetRange(ctx, entry)
+		err = s.retireFleetRange(ctx, entry)
 	}
 	stage.entry, stage.openErr = entry, err
 	close(stage.opened)
@@ -103,7 +103,7 @@ func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage 
 			stage.err = err
 		}
 		if errors.Is(stage.err, artifact.ErrCorrupt) {
-			s.retireFleetRange(ctx, entry)
+			stage.err = s.retireFleetRange(ctx, entry)
 		}
 	}()
 	select {
@@ -118,18 +118,25 @@ func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage 
 	}
 }
 
+var errFleetRetirement = errors.New("Fleet archive retirement unavailable")
+
 // Only the shared worker retires an entry. Never fall back to deleting by
 // key, which could remove a replacement published while staging the body.
-func (s *Server) retireFleetRange(ctx context.Context, entry artifact.Entry) {
+func (s *Server) retireFleetRange(ctx context.Context, entry artifact.Entry) error {
 	store, ok := s.store.(interface {
 		DeleteIfCurrent(context.Context, artifact.Entry) error
 	})
 	if !ok {
-		return
+		return errFleetRetirement
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	// A concurrent multipart copy can hold the quota lock for many seconds.
+	// Stay within the stage deadline and report contention to every reader.
+	cleanup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_ = store.DeleteIfCurrent(cleanup, entry)
+	if err := store.DeleteIfCurrent(cleanup, entry); err != nil && !errors.Is(err, artifact.ErrNotFound) {
+		return errFleetRetirement
+	}
+	return artifact.ErrNotFound
 }
 
 func setFleetRangeHeaders(w http.ResponseWriter, entry artifact.Entry) {
@@ -225,6 +232,9 @@ func (s *Server) getFleetRange(w http.ResponseWriter, r *http.Request, key artif
 
 func fleetRangeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errFleetRetirement):
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusServiceUnavailable)
 	case errors.Is(err, artifact.ErrCorrupt), errors.Is(err, artifact.ErrNotFound):
 		w.WriteHeader(http.StatusNotFound)
 	case errors.Is(err, artifact.ErrQuota):

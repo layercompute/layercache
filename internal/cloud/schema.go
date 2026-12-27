@@ -295,11 +295,12 @@ var schemaStatements = []string{
 		)`,
 }
 
-// addedColumns are nullable columns added after a table first shipped. Even
+// addedColumns are columns added after a table first shipped. Even
 // ADD COLUMN IF NOT EXISTS takes an ACCESS EXCLUSIVE lock, which would queue
 // every read behind a long transaction on each boot, so each is added only
 // when the catalog shows it missing.
 var addedColumns = []struct{ table, column, definition string }{
+	{"layercache_artifacts_v1", "blob_generation", "BIGINT NOT NULL DEFAULT 1"},
 	// Direct transfers bind a read lease or staged upload to the principal and
 	// cache entry it was issued for, so completion and commit are single-use
 	// and cannot be replayed by another reader or against another entry.

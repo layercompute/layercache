@@ -214,8 +214,18 @@ func (store *Store) commitStaged(
 		// The metadata winner does not prove the canonical object still exists
 		// or is healthy. This complete, digest-verified upload repairs it before
 		// an idempotent publication succeeds.
-		if err := store.commitBlob(ctx, staged, direct); err != nil {
+		copied, err := store.commitBlob(ctx, staged, direct)
+		if err != nil {
 			return artifact.Entry{}, false, store.safeError("repair immutable cloud artifact", err)
+		}
+		if copied {
+			// A repair replaces the object for every key sharing this digest.
+			if err := transaction.QueryRowContext(ctx, `
+				UPDATE layercache_artifacts_v1 SET blob_generation = blob_generation + 1
+				WHERE project_id = $1 AND digest = $2 RETURNING blob_generation`,
+				key.Project, staged.Digest).Scan(&existing.CloudBlobGeneration); err != nil {
+				return artifact.Entry{}, false, store.safeError("record cloud artifact repair", err)
+			}
 		}
 		if commitHook != nil {
 			if err := commitHook(ctx, transaction, existing); err != nil {
@@ -266,7 +276,8 @@ func (store *Store) commitStaged(
 	}
 
 	objectKey := store.blobKey(staged.Digest)
-	if err := store.commitBlob(ctx, staged, direct); err != nil {
+	copied, err := store.commitBlob(ctx, staged, direct)
+	if err != nil {
 		return artifact.Entry{}, false, store.safeError("commit immutable cloud artifact", err)
 	}
 	createdAt := store.config.Now().UTC()
@@ -277,10 +288,11 @@ func (store *Store) commitStaged(
 		) VALUES($1, $2, $3, $4, $5, 1, $6, $6, NULL)
 		ON CONFLICT(project_id, digest) DO UPDATE
 		SET ref_count = layercache_artifacts_v1.ref_count + 1,
+			blob_generation = layercache_artifacts_v1.blob_generation + CASE WHEN $7 THEN 1 ELSE 0 END,
 			last_accessed_at = EXCLUDED.last_accessed_at,
 			unreferenced_at = NULL
 		WHERE layercache_artifacts_v1.size_bytes = EXCLUDED.size_bytes`,
-		key.Project, staged.Digest, staged.Size, mediaType, objectKey, createdAt); err != nil {
+		key.Project, staged.Digest, staged.Size, mediaType, objectKey, createdAt, copied); err != nil {
 		return artifact.Entry{}, false, store.safeError("record immutable cloud artifact", err)
 	}
 	result, err := transaction.ExecContext(ctx, `
@@ -332,16 +344,18 @@ func (store *Store) commitStaged(
 	return committedEntry, true, nil
 }
 
-func (store *Store) commitBlob(ctx context.Context, staged stagedBlob, direct bool) error {
+// commitBlob reports whether the canonical object was actually written.
+func (store *Store) commitBlob(ctx context.Context, staged stagedBlob, direct bool) (bool, error) {
 	objectKey := store.blobKey(staged.Digest)
 	if direct {
 		if info, err := store.blobs.StatChecksum(ctx, objectKey); err == nil &&
 			info.Size == staged.Size && info.Digest == staged.Digest &&
 			(info.SHA256 == "" || info.SHA256 == staged.Digest) {
-			return nil
+			return false, nil
 		}
 	}
-	return store.blobs.Commit(ctx, staged, objectKey)
+	err := store.blobs.Commit(ctx, staged, objectKey)
+	return err == nil, err
 }
 
 func (store *Store) Get(ctx context.Context, key artifact.Key) (artifact.Entry, io.ReadCloser, error) {
@@ -452,19 +466,19 @@ func (store *Store) Stats(ctx context.Context) (artifact.Stats, error) {
 }
 
 func (store *Store) Delete(ctx context.Context, key artifact.Key) error {
-	return store.delete(ctx, key, 0)
+	return store.delete(ctx, key, nil)
 }
 
 // DeleteIfCurrent retires only the publication observed by Get. A rebuild
 // can publish even the same digest under a new row while verification runs.
 func (store *Store) DeleteIfCurrent(ctx context.Context, entry artifact.Entry) error {
-	if entry.CloudEntryID <= 0 {
+	if entry.CloudEntryID <= 0 || entry.CloudBlobGeneration <= 0 {
 		return ErrNotFound
 	}
-	return store.delete(ctx, entry.Key, entry.CloudEntryID)
+	return store.delete(ctx, entry.Key, &entry)
 }
 
-func (store *Store) delete(ctx context.Context, key artifact.Key, entryID int64) error {
+func (store *Store) delete(ctx context.Context, key artifact.Key, observed *artifact.Entry) error {
 	if err := store.validateKey(key); err != nil {
 		return err
 	}
@@ -477,7 +491,20 @@ func (store *Store) delete(ctx context.Context, key artifact.Key, entryID int64)
 	if err != nil {
 		return err
 	}
-	removed, _, _, err := store.deleteEntryIfCurrent(ctx, transaction, key, entryID)
+	if observed != nil {
+		// commitStaged holds this same project lock through copy and commit.
+		current, err := readEntry(ctx, transaction, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return store.safeError("check cloud publication before retirement", err)
+		}
+		if current.CloudEntryID != observed.CloudEntryID || current.CloudBlobGeneration != observed.CloudBlobGeneration {
+			return ErrNotFound
+		}
+	}
+	removed, _, _, err := store.deleteEntry(ctx, transaction, key)
 	if err != nil {
 		return err
 	}
@@ -654,15 +681,6 @@ func (store *Store) deleteEntry(
 	transaction *sql.Tx,
 	key artifact.Key,
 ) (bool, string, int64, error) {
-	return store.deleteEntryIfCurrent(ctx, transaction, key, 0)
-}
-
-func (store *Store) deleteEntryIfCurrent(
-	ctx context.Context,
-	transaction *sql.Tx,
-	key artifact.Key,
-	entryID int64,
-) (bool, string, int64, error) {
 	var retained bool
 	if err := transaction.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM layercache_retained_claims_v1 c JOIN layercache_entries_v1 e ON e.entry_id=c.entry_id WHERE e.project_id=$1 AND e.integration=$2 AND e.compatibility=$3 AND e.native_key=$4 AND e.version=$5 AND e.ref_scope=$6)`, key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).Scan(&retained); err != nil {
 		return false, "", 0, store.safeError("check retained deletion fence", err)
@@ -676,9 +694,8 @@ func (store *Store) deleteEntryIfCurrent(
         DELETE FROM layercache_entries_v1
 		WHERE project_id = $1 AND integration = $2 AND compatibility = $3
 			AND native_key = $4 AND version = $5 AND ref_scope = $6
-			AND ($7::bigint = 0 OR entry_id = $7)
 		RETURNING digest, size_bytes, metadata_bytes`,
-		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref, entryID).
+		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).
 		Scan(&digest, &size, &metadataBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", 0, nil
@@ -732,12 +749,12 @@ func readEntry(ctx context.Context, query interface {
 	entry.Key = key
 	var metadataJSON []byte
 	err := query.QueryRowContext(ctx, `
-		SELECT digest, size_bytes, metadata_json, created_at, entry_id
-		FROM layercache_entries_v1
+		SELECT digest, e.size_bytes, e.metadata_json, e.created_at, e.entry_id, a.blob_generation
+		FROM layercache_entries_v1 e JOIN layercache_artifacts_v1 a USING (project_id, digest)
 		WHERE project_id = $1 AND integration = $2 AND compatibility = $3
 			AND native_key = $4 AND version = $5 AND ref_scope = $6`,
 		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).
-		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt, &entry.CloudEntryID)
+		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt, &entry.CloudEntryID, &entry.CloudBlobGeneration)
 	if err != nil {
 		return artifact.Entry{}, err
 	}

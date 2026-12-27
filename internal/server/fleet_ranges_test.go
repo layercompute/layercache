@@ -29,6 +29,7 @@ type rangeFixture struct {
 	entry        artifact.Entry
 	opens, reads atomic.Int32
 	retired      atomic.Int32
+	retireErr    error
 	openErr      error
 	revoked      atomic.Bool
 	resume       chan struct{}
@@ -66,7 +67,7 @@ func (f *rangeFixture) DeleteIfCurrent(ctx context.Context, entry artifact.Entry
 		return artifact.ErrNotFound
 	}
 	f.retired.Add(1)
-	return nil
+	return f.retireErr
 }
 
 func (f *rangeFixture) Head(context.Context, artifact.Key) (artifact.Entry, error) {
@@ -276,6 +277,31 @@ func TestFleetRangeRejectsCorruptOrRevokedStage(t *testing.T) {
 			}
 			if got := f.retired.Load(); got != want {
 				t.Fatalf("retirements = %d, want %d", got, want)
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+func TestFleetRangeRetirementFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		openErr, retireErr error
+		status             int
+	}{
+		{"open timeout", artifact.ErrCorrupt, context.DeadlineExceeded, 503},
+		{"tail timeout", nil, context.DeadlineExceeded, 503},
+		{"already replaced", artifact.ErrCorrupt, artifact.ErrNotFound, 404},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRangeFixture(t)
+			f.payload = rangePayload[:len(rangePayload)-1] + "?"
+			f.openErr, f.retireErr = tc.openErr, tc.retireErr
+			close(f.resume)
+			w := f.serve(f.request(t, "b12345", "bytes=0-1"))
+			if w.Code != tc.status || w.Body.Len() != 0 || f.retired.Load() != 1 ||
+				(w.Header().Get("Retry-After") != "") != (tc.status == 503) {
+				t.Fatalf("status %d headers %v retirements %d", w.Code, w.Header(), f.retired.Load())
 			}
 			f.assertClean(t)
 		})
