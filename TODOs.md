@@ -48,8 +48,12 @@ records the proposal; implementation and actual-device savings remain open.
   received 1.44 of 1.84 GB in 120 s. After [shared range reads](internal/server/fleet_ranges_test.go)
   shipped, [Relay attempt 6](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/6)
   timed out at 662 MB. Attempts 7 and 8 restored 1.85 GB in 237 and 232 s.
-  LayerCache and Fleet own reducing transfer time. Verify repeat restores
-  inside 120 s with one upstream read and compare the full native workflow.
+  [#159](https://github.com/layercompute/layercache/pull/159) and
+  [Fleet #331](https://github.com/layercompute/layerfleet/pull/331) shipped.
+  [Attempt 9](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/9)
+  passed all 115 tests in a 581 s workflow. Sixteen fixed ranges still took
+  224 s to restore. LayerCache and Fleet own verifying repeat restores of
+  the smaller archive inside 120 s and comparing the full native workflow.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
