@@ -59,19 +59,33 @@ func (p *fleetRangePool) dropIdle(k fleetRangeKey, stage *fleetRangeStage) {
 	stage.cleanup()
 }
 
+func (p *fleetRangePool) reclaimIdle() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, stage := range p.active {
+		if stage.idle != nil {
+			p.dropIdle(k, stage)
+		}
+	}
+}
+
 func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims, match string) (*fleetRangeStage, func(bool)) {
 	p := &s.fleetRanges
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	stage := p.active[k]
+	var cached *fleetRangeStage
 	if stage != nil && stage.idle != nil {
 		if match != `"`+stage.entry.Digest+`"` {
 			p.dropIdle(k, stage)
-			stage = nil
 		} else {
 			stage.idle.Stop()
 			stage.idle = nil
+			stage.cancel()
+			cached = stage
+			delete(p.active, k)
 		}
+		stage = nil
 	}
 	if stage == nil {
 		if len(p.active) >= 2 {
@@ -95,7 +109,7 @@ func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims, match str
 		ctx, cancel := context.WithDeadline(access.WithClaims(context.Background(), claims), deadline)
 		stage = &fleetRangeStage{cancel: cancel, opened: make(chan struct{}), start: make(chan struct{}, 1), ready: make(chan struct{})}
 		p.active[k] = stage
-		go s.prepareFleetRange(ctx, k.key, stage)
+		go s.prepareFleetRange(ctx, k.key, stage, cached)
 	} else if (stage.readers == 0 && stage.done) || stage.readers >= fleetRangeReaders {
 		return nil, nil
 	}
@@ -139,8 +153,27 @@ func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims, match str
 	}
 }
 
-func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage *fleetRangeStage) {
+func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage, cached *fleetRangeStage) {
 	defer close(stage.ready)
+	if cached != nil {
+		// The prior body has closed and its read lease has ended. Share one
+		// fresh metadata lookup across the next batch before exposing any bytes.
+		current, err := s.store.Head(ctx, key)
+		if err == nil && current.CloudEntryID == cached.entry.CloudEntryID &&
+			current.Digest == cached.entry.Digest && current.Size == cached.entry.Size {
+			stage.entry, stage.file, stage.cleanup = current, cached.file, cached.cleanup
+			close(stage.opened)
+			return
+		}
+		cached.cleanup()
+		if err != nil && !errors.Is(err, artifact.ErrCorrupt) {
+			stage.openErr = err
+			close(stage.opened)
+			return
+		}
+		// Replacements and suspect blobs use the normal conditional read
+		// and corruption retirement path with a fresh publication identity.
+	}
 	entry, body, err := s.store.Get(ctx, key)
 	if errors.Is(err, artifact.ErrCorrupt) {
 		err = s.retireFleetRange(ctx, entry)

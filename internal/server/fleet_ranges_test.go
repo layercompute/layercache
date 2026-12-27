@@ -75,7 +75,7 @@ func (f *rangeFixture) DeleteIfCurrent(ctx context.Context, entry artifact.Entry
 }
 
 func (f *rangeFixture) Head(context.Context, artifact.Key) (artifact.Entry, error) {
-	return f.entry, nil
+	return f.entry, f.openErr
 }
 
 func newRangeFixture(t *testing.T) *rangeFixture {
@@ -100,6 +100,8 @@ func newRangeFixture(t *testing.T) *rangeFixture {
 		cloudStore: &cloud.Store{}, localStore: local, store: f,
 		fleetCurrent: func(context.Context, access.Claims) bool { return !f.revoked.Load() },
 	}
+	local.SetStagingReclaimer(f.server.fleetRanges.reclaimIdle)
+	t.Cleanup(f.server.fleetRanges.reclaimIdle)
 	return f
 }
 
@@ -455,6 +457,71 @@ func TestFleetRangeIdleStage(t *testing.T) {
 				if w := f.serve(r); w.Code != 206 || w.Body.String() != f.payload[:4] || f.opens.Load() != 2 {
 					t.Fatalf("new version status %d, bytes %q, opens %d", w.Code, w.Body.String(), f.opens.Load())
 				}
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+func TestFleetRangeIdleOldValidator(t *testing.T) {
+	for _, mode := range []string{"evicted", "replaced", "public"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRangeFixture(t)
+			close(f.resume)
+			r := f.request(t, "b12345", "bytes=0-0")
+			if w := f.serve(r.Clone(t.Context())); w.Code != 206 {
+				t.Fatal(w.Code)
+			}
+			want := 404
+			switch mode {
+			case "evicted":
+				f.openErr = artifact.ErrNotFound
+			case "replaced":
+				f.entry.Digest = strings.Repeat("b", 64)
+				f.entry.CloudEntryID++
+				want = 412
+			case "public":
+				f.entry.Metadata.Values = map[string]string{"origin": "public"}
+			}
+			r.Header.Set("Range", "bytes=1-4")
+			if w := f.serve(r); w.Code != want || w.Body.Len() != 0 {
+				t.Fatalf("old validator got %d and %d bytes, want %d", w.Code, w.Body.Len(), want)
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+func TestFleetRangeIdleStagingPressure(t *testing.T) {
+	for _, mode := range []string{"restore", "upload"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRangeFixture(t)
+			close(f.resume)
+			store := f.server.localStore
+			max := store.MaxBytes()
+			full, err := store.ReserveVerificationStaging(max)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer full.Release()
+			partial, err := store.ReserveUploadStaging(max - f.entry.Size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer partial.Release()
+			if w := f.serve(f.request(t, "b12345", "bytes=0-0")); w.Code != 206 {
+				t.Fatal(w.Code)
+			}
+			if mode == "restore" {
+				if w := f.serve(f.request(t, "b23456", "bytes=0-3")); w.Code != 206 || w.Body.String() != rangePayload[:4] {
+					t.Fatalf("second grant with free slot got %d", w.Code)
+				}
+			} else {
+				upload, err := store.ReserveUploadStaging(f.entry.Size)
+				if err != nil {
+					t.Fatal(err)
+				}
+				upload.Release()
 			}
 			f.assertClean(t)
 		})

@@ -50,3 +50,29 @@ func TestTotalTransientStagingAllowsOneUploadAndOneCASAssembly(t *testing.T) {
 		t.Fatalf("staging beyond two times MaxBytes error = %v, want ErrStagingQuota", err)
 	}
 }
+
+func TestStagingReclaimOnlyRetriesSharedPressureOnce(t *testing.T) {
+	store, err := Open(t.Context(), t.TempDir(), 4, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	upload, err := store.ReserveUploadStaging(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upload.Release()
+	active, err := store.ReserveVerificationStaging(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Release()
+	calls := 0
+	store.SetStagingReclaimer(func() { calls++ })
+	if _, err := store.ReserveUploadStaging(1); !errors.Is(err, ErrStagingQuota) || calls != 0 {
+		t.Fatalf("upload limit: err %v, reclaim attempts %d", err, calls)
+	}
+	if _, err := store.ReserveVerificationStaging(1); !errors.Is(err, ErrStagingQuota) || calls != 1 {
+		t.Fatalf("no idle reservations: err %v, reclaim attempts %d", err, calls)
+	}
+}

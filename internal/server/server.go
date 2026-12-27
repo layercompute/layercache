@@ -188,6 +188,7 @@ func newWithProjectAuthority(ctx context.Context, cfg config.Config, authority P
 		server.telemetryDegraded = true
 	}
 	if cfg.CloudPostgresURL != "" {
+		localStore.SetStagingReclaimer(server.fleetRanges.reclaimIdle)
 		if existing {
 			server.cloudStore, err = cloud.OpenExisting(ctx, cloudStoreConfig(cfg))
 		} else {
@@ -372,6 +373,7 @@ func newWithProjectAuthority(ctx context.Context, cfg config.Config, authority P
 }
 
 func (server *Server) Close() error {
+	server.fleetRanges.reclaimIdle()
 	if server.bazelTransport != nil {
 		server.bazelTransport.CloseIdleConnections()
 	}
