@@ -346,7 +346,7 @@ func TestFleetRangeRetirementFailure(t *testing.T) {
 
 func TestFleetRangeHeadAdvertisesLargeArchivesOnly(t *testing.T) {
 	f := newRangeFixture(t)
-	for _, size := range []int64{1<<30 - 1, 1 << 30, 1_836_344_618} {
+	for _, size := range []int64{1<<29 - 1, 1 << 29, 947_336_168, 1 << 30, 1_836_344_618} {
 		f.entry.Size = size
 		r := f.request(t, "b12345", "bytes=0-1")
 		r.Method = "HEAD"
@@ -355,13 +355,13 @@ func TestFleetRangeHeadAdvertisesLargeArchivesOnly(t *testing.T) {
 		w := f.serve(r)
 		advertised := w.Header().Get("Accept-Ranges") == "bytes" && w.Header().Get("ETag") == `"`+f.entry.Digest+`"`
 		wantReaders := ""
-		if size >= 1<<30 {
+		if size >= 1<<29 {
 			wantReaders = "16"
 		}
 		if w.Header().Get("X-LayerCache-Range-Readers") != wantReaders {
 			t.Fatalf("HEAD %d: unexpected range capacity %v", size, w.Header())
 		}
-		if w.Code != 200 || w.Body.Len() != 0 || advertised != (size >= 1<<30) ||
+		if w.Code != 200 || w.Body.Len() != 0 || advertised != (size >= 1<<29) ||
 			w.Header().Get("x-layercache-digest") != "sha256:"+f.entry.Digest || f.opens.Load() != 0 {
 			t.Fatalf("HEAD %d: %d %v", size, w.Code, w.Header())
 		}
