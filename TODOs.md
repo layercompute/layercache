@@ -45,8 +45,11 @@ records the proposal; implementation and actual-device savings remain open.
   the fresh Android worker read 698 of 701 artifacts and finished 27 s sooner.
   [#157](https://github.com/layercompute/layercache/pull/157) published the iOS
   archive. The [fresh worker](https://us.posthog.com/project/771702/events/62f605fe-6d68-460c-bfe8-3b71affed1d0/2026-12-27T02%3A32%3A37.121000Z?event=layerfleet_backend_operation)
-  received 1.44 of 1.84 GB in 120 s. Verify [shared range reads](internal/server/fleet_ranges_test.go)
-  and measure the complete Release build before claiming savings.
+  received 1.44 of 1.84 GB in 120 s. After [shared range reads](internal/server/fleet_ranges_test.go)
+  shipped, [Relay attempt 6](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/6)
+  timed out at 662 MB. Attempts 7 and 8 restored 1.85 GB in 237 and 232 s.
+  LayerCache and Fleet own reducing transfer time. Verify repeat restores
+  inside 120 s with one upstream read and compare the full native workflow.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.

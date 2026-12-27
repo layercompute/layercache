@@ -166,21 +166,21 @@ func TestFleetRangeSharedVerifiedRead(t *testing.T) {
 	f := newRangeFixture(t)
 	size := len(rangePayload)
 	first := f.request(t, "b12345", "bytes=0-1")
-	var pending [4]<-chan *httptest.ResponseRecorder
+	var pending [16]<-chan *httptest.ResponseRecorder
 	for i := range pending {
 		r := first.Clone(t.Context())
-		r.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", size*i/4, size*(i+1)/4-1))
+		r.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", size*i/len(pending), size*(i+1)/len(pending)-1))
 		pending[i] = f.start(r)
 	}
-	f.waitReaders(t, 4)
+	f.waitReaders(t, len(pending))
 	if got := f.serve(first).Code; got != 429 {
-		t.Fatal("fifth reader", got)
+		t.Fatal("reader beyond advertised limit", got)
 	}
 	close(f.resume)
 	var joined strings.Builder
 	for i, result := range pending {
 		w := <-result
-		start, end := size*i/4, size*(i+1)/4
+		start, end := size*i/len(pending), size*(i+1)/len(pending)
 		if w.Code != 206 || w.Header().Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", start, end-1, size) ||
 			w.Header().Get("Content-Length") != strconv.Itoa(end-start) || w.Header().Get("ETag") != first.Header.Get("If-Match") ||
 			w.Header().Get("x-layercache-digest") != "sha256:"+f.entry.Digest || w.Header().Get("Location") != "" {
@@ -354,6 +354,13 @@ func TestFleetRangeHeadAdvertisesLargeArchivesOnly(t *testing.T) {
 		r.Header.Del("Range")
 		w := f.serve(r)
 		advertised := w.Header().Get("Accept-Ranges") == "bytes" && w.Header().Get("ETag") == `"`+f.entry.Digest+`"`
+		wantReaders := ""
+		if size >= 1<<30 {
+			wantReaders = "16"
+		}
+		if w.Header().Get("X-LayerCache-Range-Readers") != wantReaders {
+			t.Fatalf("HEAD %d: unexpected range capacity %v", size, w.Header())
+		}
 		if w.Code != 200 || w.Body.Len() != 0 || advertised != (size >= 1<<30) ||
 			w.Header().Get("x-layercache-digest") != "sha256:"+f.entry.Digest || f.opens.Load() != 0 {
 			t.Fatalf("HEAD %d: %d %v", size, w.Code, w.Header())

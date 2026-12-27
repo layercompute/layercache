@@ -17,7 +17,10 @@ import (
 	"github.com/layercache/layercache/internal/artifact"
 )
 
-// Each project can stage two active Fleet downloads with four readers each.
+// Each project can stage two active Fleet downloads. More readers share
+// the same verified file, without multiplying upstream GETs or disk usage.
+const fleetRangeReaders = 16
+
 // Sharing requires the exact same authenticated grant, including its build
 // and connection revision. Never retain the bearer in the pool.
 type fleetRangeKey struct {
@@ -63,7 +66,7 @@ func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims) (*fleetRa
 		stage = &fleetRangeStage{cancel: cancel, opened: make(chan struct{}), start: make(chan struct{}, 1), ready: make(chan struct{})}
 		p.active[k] = stage
 		go s.prepareFleetRange(ctx, k.key, stage)
-	} else if stage.readers == 0 || stage.readers >= 4 {
+	} else if stage.readers == 0 || stage.readers >= fleetRangeReaders {
 		return nil, nil
 	}
 	stage.readers++
