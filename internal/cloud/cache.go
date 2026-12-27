@@ -353,7 +353,8 @@ func (store *Store) Get(ctx context.Context, key artifact.Key) (artifact.Entry, 
 	if err != nil {
 		store.releaseReadLease(leaseID)
 		if errors.Is(err, ErrCorrupt) {
-			return artifact.Entry{}, nil, ErrCorrupt
+			// Preserve the observed publication for conditional retirement.
+			return entry, nil, ErrCorrupt
 		}
 		return artifact.Entry{}, nil, store.safeError("open cloud artifact", err)
 	}
@@ -451,6 +452,19 @@ func (store *Store) Stats(ctx context.Context) (artifact.Stats, error) {
 }
 
 func (store *Store) Delete(ctx context.Context, key artifact.Key) error {
+	return store.delete(ctx, key, 0)
+}
+
+// DeleteIfCurrent retires only the publication observed by Get. A rebuild
+// can publish even the same digest under a new row while verification runs.
+func (store *Store) DeleteIfCurrent(ctx context.Context, entry artifact.Entry) error {
+	if entry.CloudEntryID <= 0 {
+		return ErrNotFound
+	}
+	return store.delete(ctx, entry.Key, entry.CloudEntryID)
+}
+
+func (store *Store) delete(ctx context.Context, key artifact.Key, entryID int64) error {
 	if err := store.validateKey(key); err != nil {
 		return err
 	}
@@ -463,7 +477,7 @@ func (store *Store) Delete(ctx context.Context, key artifact.Key) error {
 	if err != nil {
 		return err
 	}
-	removed, _, _, err := store.deleteEntry(ctx, transaction, key)
+	removed, _, _, err := store.deleteEntryIfCurrent(ctx, transaction, key, entryID)
 	if err != nil {
 		return err
 	}
@@ -640,6 +654,15 @@ func (store *Store) deleteEntry(
 	transaction *sql.Tx,
 	key artifact.Key,
 ) (bool, string, int64, error) {
+	return store.deleteEntryIfCurrent(ctx, transaction, key, 0)
+}
+
+func (store *Store) deleteEntryIfCurrent(
+	ctx context.Context,
+	transaction *sql.Tx,
+	key artifact.Key,
+	entryID int64,
+) (bool, string, int64, error) {
 	var retained bool
 	if err := transaction.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM layercache_retained_claims_v1 c JOIN layercache_entries_v1 e ON e.entry_id=c.entry_id WHERE e.project_id=$1 AND e.integration=$2 AND e.compatibility=$3 AND e.native_key=$4 AND e.version=$5 AND e.ref_scope=$6)`, key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).Scan(&retained); err != nil {
 		return false, "", 0, store.safeError("check retained deletion fence", err)
@@ -653,8 +676,9 @@ func (store *Store) deleteEntry(
         DELETE FROM layercache_entries_v1
 		WHERE project_id = $1 AND integration = $2 AND compatibility = $3
 			AND native_key = $4 AND version = $5 AND ref_scope = $6
+			AND ($7::bigint = 0 OR entry_id = $7)
 		RETURNING digest, size_bytes, metadata_bytes`,
-		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).
+		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref, entryID).
 		Scan(&digest, &size, &metadataBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", 0, nil
@@ -708,12 +732,12 @@ func readEntry(ctx context.Context, query interface {
 	entry.Key = key
 	var metadataJSON []byte
 	err := query.QueryRowContext(ctx, `
-		SELECT digest, size_bytes, metadata_json, created_at
+		SELECT digest, size_bytes, metadata_json, created_at, entry_id
 		FROM layercache_entries_v1
 		WHERE project_id = $1 AND integration = $2 AND compatibility = $3
 			AND native_key = $4 AND version = $5 AND ref_scope = $6`,
 		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).
-		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt)
+		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt, &entry.CloudEntryID)
 	if err != nil {
 		return artifact.Entry{}, err
 	}

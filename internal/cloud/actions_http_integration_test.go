@@ -212,6 +212,46 @@ func TestCloudHeadChecksObjectMetadataWithoutReading(t *testing.T) {
 	}
 }
 
+func TestCloudCorruptReadRetiresOnlyObservedPublication(t *testing.T) {
+	f := newDirectFixture(t, 64<<10)
+	ctx := t.Context()
+	entry := f.put(t, f.key, artifact.Metadata{}, []byte("first"))
+	f.objects.mutex.Lock()
+	delete(f.objects.objects, f.store.blobKey(entry.Digest))
+	f.objects.mutex.Unlock()
+	broken, _, err := f.store.Get(ctx, f.key)
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get with missing object = %v", err)
+	}
+	if err := f.store.DeleteIfCurrent(ctx, broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Head(ctx, f.key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("HEAD after retirement = %v", err)
+	}
+
+	payload := []byte("rebuilt")
+	f.put(t, f.key, artifact.Metadata{}, payload)
+	observed, body, err := f.store.Get(ctx, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	if err := f.store.Delete(ctx, f.key); err != nil {
+		t.Fatal(err)
+	}
+	// Even a republication of identical bytes at the same clock tick is new.
+	f.put(t, f.key, artifact.Metadata{}, payload)
+	for _, stale := range []artifact.Entry{broken, observed, {Key: f.key}} {
+		if err := f.store.DeleteIfCurrent(ctx, stale); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("stale retirement = %v", err)
+		}
+	}
+	if got, err := f.store.Head(ctx, f.key); err != nil || got.Digest != observed.Digest {
+		t.Fatalf("replacement lost: %v, %v", got, err)
+	}
+}
+
 func TestActionsExplicitPinPreservesAcknowledgedHandoffUnderQuota(t *testing.T) {
 	if os.Getenv("LAYER_CACHE_QA_POSTGRES_URL") == "" {
 		t.Skip("requires disposable PostgreSQL")

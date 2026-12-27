@@ -59,7 +59,9 @@ type Entry struct {
 	Size      int64
 	Metadata  Metadata
 	CreatedAt time.Time
-	poolStore *Store
+	// CloudEntryID identifies the exact publication observed by a hosted read.
+	CloudEntryID int64 `json:"-"`
+	poolStore    *Store
 }
 
 type Stats struct {

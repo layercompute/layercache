@@ -90,6 +90,9 @@ func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims) (*fleetRa
 func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage *fleetRangeStage) {
 	defer close(stage.ready)
 	entry, body, err := s.store.Get(ctx, key)
+	if errors.Is(err, artifact.ErrCorrupt) {
+		s.retireFleetRange(ctx, entry)
+	}
 	stage.entry, stage.openErr = entry, err
 	close(stage.opened)
 	if err != nil {
@@ -98,6 +101,9 @@ func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage 
 	defer func() {
 		if err := body.Close(); stage.err == nil {
 			stage.err = err
+		}
+		if errors.Is(stage.err, artifact.ErrCorrupt) {
+			s.retireFleetRange(ctx, entry)
 		}
 	}()
 	select {
@@ -110,6 +116,20 @@ func (s *Server) prepareFleetRange(ctx context.Context, key artifact.Key, stage 
 	if errors.Is(stage.err, artifact.ErrQuota) {
 		s.warnRefusedVerifiedRead(entry, stage.err)
 	}
+}
+
+// Only the shared worker retires an entry. Never fall back to deleting by
+// key, which could remove a replacement published while staging the body.
+func (s *Server) retireFleetRange(ctx context.Context, entry artifact.Entry) {
+	store, ok := s.store.(interface {
+		DeleteIfCurrent(context.Context, artifact.Entry) error
+	})
+	if !ok {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	_ = store.DeleteIfCurrent(cleanup, entry)
 }
 
 func setFleetRangeHeaders(w http.ResponseWriter, entry artifact.Entry) {

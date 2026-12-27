@@ -28,6 +28,8 @@ type rangeFixture struct {
 	server       *Server
 	entry        artifact.Entry
 	opens, reads atomic.Int32
+	retired      atomic.Int32
+	openErr      error
 	revoked      atomic.Bool
 	resume       chan struct{}
 	payload      string
@@ -53,7 +55,18 @@ func (b *gatedBody) Close() error { return nil }
 
 func (f *rangeFixture) Get(ctx context.Context, key artifact.Key) (artifact.Entry, io.ReadCloser, error) {
 	f.opens.Add(1)
+	if f.openErr != nil {
+		return f.entry, nil, f.openErr
+	}
 	return f.entry, &gatedBody{ctx, f, strings.NewReader(f.payload)}, nil
+}
+
+func (f *rangeFixture) DeleteIfCurrent(ctx context.Context, entry artifact.Entry) error {
+	if entry.Key != f.entry.Key || entry.Digest != f.entry.Digest || ctx.Err() != nil {
+		return artifact.ErrNotFound
+	}
+	f.retired.Add(1)
+	return nil
 }
 
 func (f *rangeFixture) Head(context.Context, artifact.Key) (artifact.Entry, error) {
@@ -231,20 +244,38 @@ func TestFleetRangeRequiresValidation(t *testing.T) {
 }
 
 func TestFleetRangeRejectsCorruptOrRevokedStage(t *testing.T) {
-	for _, mode := range []string{"corrupt tail", "disconnected"} {
+	for _, mode := range []string{"corrupt open", "corrupt tail", "disconnected", "missing"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newRangeFixture(t)
-			if mode == "corrupt tail" {
+			switch mode {
+			case "corrupt open":
+				f.openErr = artifact.ErrCorrupt
+			case "missing":
+				f.openErr = artifact.ErrNotFound
+			case "corrupt tail":
 				f.payload = rangePayload[:len(rangePayload)-1] + "?"
 			}
-			done := f.start(f.request(t, "b12345", "bytes=0-1"))
-			f.waitReaders(t, 1)
+			r := f.request(t, "b12345", "bytes=0-1")
+			pending := []<-chan *httptest.ResponseRecorder{f.start(r.Clone(t.Context()))}
+			if f.openErr == nil {
+				pending = append(pending, f.start(r.Clone(t.Context())))
+				f.waitReaders(t, 2)
+			}
 			if mode == "disconnected" {
 				f.revoked.Store(true)
 			}
 			close(f.resume)
-			if w := <-done; w.Code != 404 || w.Body.Len() != 0 {
-				t.Fatalf("status %d bytes %d", w.Code, w.Body.Len())
+			for _, done := range pending {
+				if w := <-done; w.Code != 404 || w.Body.Len() != 0 {
+					t.Fatalf("status %d bytes %d", w.Code, w.Body.Len())
+				}
+			}
+			want := int32(0)
+			if mode == "corrupt open" || mode == "corrupt tail" {
+				want = 1
+			}
+			if got := f.retired.Load(); got != want {
+				t.Fatalf("retirements = %d, want %d", got, want)
 			}
 			f.assertClean(t)
 		})
