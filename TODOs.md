@@ -34,16 +34,17 @@ records the proposal; implementation and actual-device savings remain open.
   Relay commit `74f1930` succeeded. The [Android worker](https://us.posthog.com/project/771702/events/8e85fbd5-8b91-4fa2-a1b9-d6a64307577d/2026-12-26T22%3A05%3A27.925000Z?event=layerfleet_backend_operation)
   took 949.454 s. The [iOS worker](https://us.posthog.com/project/771702/events/ca9d98c1-52ef-4195-9b8f-2031e341abad/2026-12-26T22%3A07%3A21.815000Z?event=layerfleet_backend_operation)
   took 539.753 s and reported LayerCache unavailable. Only packing was
-  confirmed. No new Relay project entries appeared from 21:48 to 22:08 UTC.
+  confirmed. No Fleet publications were confirmed in that window.
   LayerCache owns [grant diagnostics](internal/portal/fleet_log.go).
   [Grant tests](internal/portal/integrations_test.go) cover both installation
   selections, rejection categories and a full queue.
   [#155](https://github.com/layercompute/layercache/commit/44f74c26690f81fe7c3fdb59912e2cd8393d0b74)
   went live at 22:48 UTC. The anonymous grant probe produced the expected
   401 diagnostic and all four stored receipts survived the restart.
-  Fleet owns source admission
-  and worker outcomes. Confirm each live grant and a matching remote read
-  before attributing any saved time to the connection.
+  After [Fleet #318](https://github.com/layercompute/layerfleet/pull/318),
+  Gradle stored 701 artifacts before grant expiry. The [iOS publication](https://us.posthog.com/project/771702/events/9613ed05-d550-409c-a10f-b1b3f249bdf8/2026-12-27T01%3A24%3A33.531000Z?event=layerfleet_backend_operation)
+  failed during copy. Verify [multipart publication](internal/cloud/s3_multipart_copy_test.go),
+  fresh-worker reads and net build time on both platforms.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
