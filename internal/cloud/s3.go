@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/layercache/layercache/internal/access"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"golang.org/x/sync/errgroup"
@@ -182,6 +183,20 @@ func (input *stagingInput) Read(buffer []byte) (int, error) {
 	return count, err
 }
 
+func needsMultipartCopy(ctx context.Context, size int64) bool {
+	if size > singleObjectRequestLimit {
+		return true
+	}
+	// R2 can finish a whole Xcode archive copy after the 30s response
+	// deadline, leaving a blob without a committed entry. Bound each copy
+	// while keeping the existing publication deadline and project lock.
+	if size <= copyPartBytes {
+		return false
+	}
+	claims, ok := access.ClaimsFromContext(ctx)
+	return ok && claims.Fleet != nil && claims.Integration == "turbo" && claims.Fleet.NativeKey != ""
+}
+
 func (storage *s3BlobStore) Commit(ctx context.Context, staged stagedBlob, destination string) error {
 	metadata := map[string]string{
 		"layercache-namespace": storage.namespace,
@@ -189,7 +204,7 @@ func (storage *s3BlobStore) Commit(ctx context.Context, staged stagedBlob, desti
 		"sha256":               staged.Digest,
 		"size":                 strconv.FormatInt(staged.Size, 10),
 	}
-	if staged.Size > singleObjectRequestLimit {
+	if needsMultipartCopy(ctx, staged.Size) {
 		return storage.commitMultipart(ctx, staged, destination, metadata)
 	}
 	_, err := storage.client.CopyObject(ctx, minio.CopyDestOptions{
