@@ -42,9 +42,11 @@ records the proposal; implementation and actual-device savings remain open.
   went live at 22:48 UTC. The anonymous grant probe produced the expected
   401 diagnostic and all four stored receipts survived the restart.
   After [Fleet #318](https://github.com/layercompute/layerfleet/pull/318),
-  Gradle stored 701 artifacts before grant expiry. The [iOS publication](https://us.posthog.com/project/771702/events/9613ed05-d550-409c-a10f-b1b3f249bdf8/2026-12-27T01%3A24%3A33.531000Z?event=layerfleet_backend_operation)
-  failed during copy. Verify [multipart publication](internal/cloud/s3_multipart_copy_test.go),
-  fresh-worker reads and net build time on both platforms.
+  the fresh Android worker read 698 of 701 artifacts and finished 27 s sooner.
+  [#157](https://github.com/layercompute/layercache/pull/157) published the iOS
+  archive. The [fresh worker](https://us.posthog.com/project/771702/events/62f605fe-6d68-460c-bfe8-3b71affed1d0/2026-12-27T02%3A32%3A37.121000Z?event=layerfleet_backend_operation)
+  received 1.44 of 1.84 GB in 120 s. Verify [shared range reads](internal/server/fleet_ranges_test.go)
+  and measure the complete Release build before claiming savings.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.

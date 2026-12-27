@@ -51,6 +51,7 @@ type publicBuildCoordinator interface {
 
 type Server struct {
 	verifyWarnings    verificationWarningLimiter
+	fleetRanges       fleetRangePool
 	turboRedirects    *turboRedirectGuard
 	projectAuthority  ProjectAuthority
 	fleetCurrent      func(context.Context, access.Claims) bool
@@ -808,6 +809,10 @@ func (server *Server) getTurbo(writer http.ResponseWriter, request *http.Request
 	// A presigned URL could start a new download after a Fleet disconnect.
 	// Proxy Fleet reads so every download checks the live project grant.
 	claims, _ := access.ClaimsFromContext(request.Context())
+	if !head && claims.Fleet != nil && server.cloudStore != nil && len(request.Header.Values("Range")) != 0 {
+		server.getFleetRange(writer, request, key, claims)
+		return
+	}
 	if claims.Fleet == nil && server.hostsDirectTransfer() && server.cloudStore.DirectTransferPolicy().Read {
 		// The body differs between the descriptor and the proxied bytes. With
 		// direct read off, the response stays exactly today's.
@@ -829,6 +834,9 @@ func (server *Server) getTurbo(writer http.ResponseWriter, request *http.Request
 		entry, err := server.store.Head(request.Context(), key)
 		if err == nil && entry.Metadata.Values["origin"] != "public" {
 			setTurboHeaders(writer, entry, server.config.Role)
+			if claims.Fleet != nil && entry.Size >= 1<<30 {
+				setFleetRangeHeaders(writer, entry)
+			}
 			writer.WriteHeader(http.StatusOK)
 			return
 		}

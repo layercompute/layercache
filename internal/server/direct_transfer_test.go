@@ -656,6 +656,13 @@ func TestHostedFleetXcodeReadsStayProxied(t *testing.T) {
 		if w.Code != 200 || w.Header().Get("Location") != "" || directtransfer.IsDescriptor(w.Header()) || w.Body.String() != payload {
 			t.Errorf("%s returned %d instead of proxied bytes", name, w.Code)
 		}
+		rangeHeaders := headers.Clone()
+		rangeHeaders.Set("Range", "bytes=0-4")
+		rangeHeaders.Set("If-Match", `"`+strings.TrimPrefix(w.Header().Get("x-layercache-digest"), "sha256:")+`"`)
+		part := request(http.MethodGet, rangeHeaders)
+		if part.Code != 206 || part.Header().Get("Location") != "" || directtransfer.IsDescriptor(part.Header()) || part.Body.String() != payload[:5] {
+			t.Errorf("%s returned %d instead of a proxied section", name, part.Code)
+		}
 	}
 	live = false
 	for _, headers := range []http.Header{optIn, stockTurbo} {

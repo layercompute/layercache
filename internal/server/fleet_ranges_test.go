@@ -1,0 +1,269 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/layercache/layercache/internal/access"
+	"github.com/layercache/layercache/internal/artifact"
+	"github.com/layercache/layercache/internal/cloud"
+	"github.com/layercache/layercache/internal/config"
+)
+
+const rangePayload = "four sections with an uneven tail!"
+
+type rangeFixture struct {
+	cacheStore
+	server       *Server
+	entry        artifact.Entry
+	opens, reads atomic.Int32
+	revoked      atomic.Bool
+	resume       chan struct{}
+	payload      string
+}
+
+type gatedBody struct {
+	ctx     context.Context
+	fixture *rangeFixture
+	*strings.Reader
+}
+
+func (b *gatedBody) Read(buf []byte) (int, error) {
+	b.fixture.reads.Add(1)
+	select {
+	case <-b.ctx.Done():
+		return 0, b.ctx.Err()
+	case <-b.fixture.resume:
+		return b.Reader.Read(buf)
+	}
+}
+
+func (b *gatedBody) Close() error { return nil }
+
+func (f *rangeFixture) Get(ctx context.Context, key artifact.Key) (artifact.Entry, io.ReadCloser, error) {
+	f.opens.Add(1)
+	return f.entry, &gatedBody{ctx, f, strings.NewReader(f.payload)}, nil
+}
+
+func (f *rangeFixture) Head(context.Context, artifact.Key) (artifact.Entry, error) {
+	return f.entry, nil
+}
+
+func newRangeFixture(t *testing.T) *rangeFixture {
+	t.Helper()
+	root := t.TempDir()
+	local, err := artifact.Open(t.Context(), root, 1<<20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	k := artifact.Key{Project: "github.com/acme/phone", Compatibility: "xcr-derived-data-v1", Integration: "turbo"}
+	k.Native, err = access.SnapshotNativeKey(k.Project, k.Compatibility, "xcr-derived-v1/"+strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &rangeFixture{
+		entry:  artifact.Entry{Key: k, Size: int64(len(rangePayload)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(rangePayload)))},
+		resume: make(chan struct{}), payload: rangePayload,
+	}
+	f.server = &Server{
+		config:     config.Config{Role: "team", DataDir: root, ProjectID: k.Project, LocalToken: strings.Repeat("x", 64)},
+		cloudStore: &cloud.Store{}, localStore: local, store: f,
+		fleetCurrent: func(context.Context, access.Claims) bool { return !f.revoked.Load() },
+	}
+	return f
+}
+
+func (f *rangeFixture) request(t *testing.T, build, interval string) *http.Request {
+	t.Helper()
+	k := f.entry.Key
+	// All requests in a group use the same signed capability.
+	now := time.Now()
+	token, err := access.MintCapabilityToken(f.server.config.LocalToken, access.Claims{
+		Project: k.Project, RepositoryID: "123", SourceCommit: strings.Repeat("b", 40), Subject: "layerfleet:mobile",
+		RunID: build, Integration: k.Integration, Compatibility: k.Compatibility,
+		Fleet: &access.FleetScope{NativeKey: k.Native, Revision: "version1"}, Capabilities: []access.Capability{access.CapabilityRead}, ExpiresAt: now.Add(10 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v8/artifacts/"+k.Native, nil)
+	r.SetPathValue("hash", k.Native)
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Range", interval)
+	r.Header.Set("If-Match", `"`+f.entry.Digest+`"`)
+	return r
+}
+
+func (f *rangeFixture) serve(r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	f.server.requireToken(http.HandlerFunc(f.server.turboArtifact)).ServeHTTP(w, r)
+	return w
+}
+
+func (f *rangeFixture) start(r *http.Request) <-chan *httptest.ResponseRecorder {
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() { result <- f.serve(r) }()
+	return result
+}
+
+func (f *rangeFixture) waitReaders(t *testing.T, n int) {
+	t.Helper()
+	for limit := time.Now().Add(5 * time.Second); time.Now().Before(limit); {
+		pool := &f.server.fleetRanges
+		pool.mu.Lock()
+		count := 0
+		for _, stage := range pool.active {
+			count += stage.readers
+		}
+		pool.mu.Unlock()
+		if count == n && f.reads.Load() > 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("did not reach %d readers", n)
+}
+
+func (f *rangeFixture) assertClean(t *testing.T) {
+	t.Helper()
+	files, err := os.ReadDir(filepath.Join(f.server.config.DataDir, "staging"))
+	if err != nil || len(files) != 0 || len(f.server.fleetRanges.active) != 0 {
+		t.Fatal("range stage still retained after last reader", err)
+	}
+}
+
+func TestFleetRangeSharedVerifiedRead(t *testing.T) {
+	f := newRangeFixture(t)
+	size := len(rangePayload)
+	first := f.request(t, "b12345", "bytes=0-1")
+	var pending [4]<-chan *httptest.ResponseRecorder
+	for i := range pending {
+		r := first.Clone(t.Context())
+		r.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", size*i/4, size*(i+1)/4-1))
+		pending[i] = f.start(r)
+	}
+	f.waitReaders(t, 4)
+	if got := f.serve(first).Code; got != 429 {
+		t.Fatal("fifth reader", got)
+	}
+	close(f.resume)
+	var joined strings.Builder
+	for i, result := range pending {
+		w := <-result
+		start, end := size*i/4, size*(i+1)/4
+		if w.Code != 206 || w.Header().Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", start, end-1, size) ||
+			w.Header().Get("Content-Length") != strconv.Itoa(end-start) || w.Header().Get("ETag") != first.Header.Get("If-Match") ||
+			w.Header().Get("x-layercache-digest") != "sha256:"+f.entry.Digest || w.Header().Get("Location") != "" {
+			t.Fatalf("part %d: %d %v", i, w.Code, w.Header())
+		}
+		joined.Write(w.Body.Bytes())
+	}
+	if joined.String() != rangePayload || f.opens.Load() != 1 {
+		t.Fatalf("joined %q, upstream GETs %d", joined.String(), f.opens.Load())
+	}
+	f.assertClean(t)
+}
+
+func TestFleetRangeCancellationAndIsolation(t *testing.T) {
+	f := newRangeFixture(t)
+	r := f.request(t, "b12345", "bytes=0-3")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := f.start(r.Clone(ctx))
+	f.waitReaders(t, 1)
+	other := f.start(r)
+	secondCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	second := f.start(f.request(t, "b23456", "bytes=0-3").Clone(secondCtx))
+	f.waitReaders(t, 3)
+	if got := f.serve(f.request(t, "b34567", "bytes=0-3")).Code; got != 429 {
+		t.Fatal("third stage", got)
+	}
+	stop()
+	<-second
+	cancel()
+	<-first
+	close(f.resume)
+	if w := <-other; w.Code != 206 || w.Body.String() != rangePayload[:4] || f.opens.Load() != 2 {
+		t.Fatalf("sibling %d, opens %d", w.Code, f.opens.Load())
+	}
+	f.assertClean(t)
+}
+
+func TestFleetRangeRequiresValidation(t *testing.T) {
+	f := newRangeFixture(t)
+	close(f.resume)
+	for _, value := range []string{"bytes=2-1", "bytes=0-999", "bytes=-3", "bytes=3-", "bytes=0-1,4-5", "bytes=+1-2", "bytes=0-18446744073709551616"} {
+		if w := f.serve(f.request(t, "b12345", value)); w.Code != 416 || w.Body.Len() != 0 {
+			t.Fatalf("range %s returned %d", value, w.Code)
+		}
+	}
+	for _, tag := range []string{"", "*", "`stale`", `W/"weak"`, `"stale"`} {
+		r := f.request(t, "b12345", "bytes=0-2")
+		r.Header.Set("If-Match", tag)
+		if w := f.serve(r); w.Code != 412 || w.Body.Len() != 0 {
+			t.Fatalf("tag %q returned %d", tag, w.Code)
+		}
+	}
+	for _, field := range []string{"If-Match", "Range", "If-Range"} {
+		r := f.request(t, "b12345", "bytes=0-1")
+		r.Header.Add(field, "duplicate")
+		if w := f.serve(r); w.Code < 400 || w.Body.Len() != 0 {
+			t.Fatalf("ambiguous %s returned %d", field, w.Code)
+		}
+	}
+	if f.reads.Load() != 0 {
+		t.Fatal("invalid request triggered body read")
+	}
+	f.assertClean(t)
+}
+
+func TestFleetRangeRejectsCorruptOrRevokedStage(t *testing.T) {
+	for _, mode := range []string{"corrupt tail", "disconnected"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRangeFixture(t)
+			if mode == "corrupt tail" {
+				f.payload = rangePayload[:len(rangePayload)-1] + "?"
+			}
+			done := f.start(f.request(t, "b12345", "bytes=0-1"))
+			f.waitReaders(t, 1)
+			if mode == "disconnected" {
+				f.revoked.Store(true)
+			}
+			close(f.resume)
+			if w := <-done; w.Code != 404 || w.Body.Len() != 0 {
+				t.Fatalf("status %d bytes %d", w.Code, w.Body.Len())
+			}
+			f.assertClean(t)
+		})
+	}
+}
+
+func TestFleetRangeHeadAdvertisesLargeArchivesOnly(t *testing.T) {
+	f := newRangeFixture(t)
+	for _, size := range []int64{1<<30 - 1, 1 << 30, 1_836_344_618} {
+		f.entry.Size = size
+		r := f.request(t, "b12345", "bytes=0-1")
+		r.Method = "HEAD"
+		r.Header.Del("If-Match")
+		r.Header.Del("Range")
+		w := f.serve(r)
+		advertised := w.Header().Get("Accept-Ranges") == "bytes" && w.Header().Get("ETag") == `"`+f.entry.Digest+`"`
+		if w.Code != 200 || w.Body.Len() != 0 || advertised != (size >= 1<<30) ||
+			w.Header().Get("x-layercache-digest") != "sha256:"+f.entry.Digest || f.opens.Load() != 0 {
+			t.Fatalf("HEAD %d: %d %v", size, w.Code, w.Header())
+		}
+	}
+}
