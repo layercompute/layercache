@@ -367,3 +367,96 @@ func TestFleetRangeHeadAdvertisesLargeArchivesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetRangeSequentialWindows(t *testing.T) {
+	f := newRangeFixture(t)
+	close(f.resume)
+	r := f.request(t, "b12345", "bytes=0-0")
+	for i := range len(rangePayload) {
+		req := r.Clone(t.Context())
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", i, i))
+		if w := f.serve(req); w.Code != 206 || w.Body.String() != rangePayload[i:i+1] {
+			t.Fatalf("part %d: status %d, bytes %q", i, w.Code, w.Body.String())
+		}
+	}
+	f.assertClean(t)
+	if got := f.opens.Load(); got != 1 {
+		t.Fatalf("separated ranges fetched the whole archive %d times", got)
+	}
+}
+
+func TestFleetRangeIdleStage(t *testing.T) {
+	for _, mode := range []string{"expiry", "pressure", "revoked", "changed digest"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRangeFixture(t)
+			close(f.resume)
+			r := f.request(t, "b12345", "bytes=0-0")
+			if w := f.serve(r.Clone(t.Context())); w.Code != 206 {
+				t.Fatal(w.Code)
+			}
+			p := &f.server.fleetRanges
+			p.mu.Lock()
+			var idle *time.Timer
+			for _, stage := range p.active {
+				idle = stage.idle
+			}
+			p.mu.Unlock()
+			if idle == nil {
+				t.Fatal("verified file not available between ranges")
+			}
+			switch mode {
+			case "expiry", "revoked":
+				if mode == "revoked" {
+					f.revoked.Store(true)
+					if w := f.serve(r); w.Code != 404 || w.Body.Len() != 0 {
+						t.Fatalf("revoked status %d, bytes %d", w.Code, w.Body.Len())
+					}
+				}
+				// Revocation can be rejected before the request joins the pool.
+				p.mu.Lock()
+				if len(p.active) > 0 {
+					idle.Reset(0)
+				}
+				p.mu.Unlock()
+				for limit := time.Now().Add(5 * time.Second); ; {
+					p.mu.Lock()
+					empty := len(p.active) == 0
+					p.mu.Unlock()
+					if empty {
+						break
+					}
+					if time.Now().After(limit) {
+						t.Fatal("idle stage did not expire")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			case "pressure":
+				other := f.request(t, "b23456", "bytes=0-0")
+				if w := f.serve(other.Clone(t.Context())); w.Code != 206 {
+					t.Fatal(w.Code)
+				}
+				if w := f.serve(f.request(t, "b34567", "bytes=0-3")); w.Code != 206 || f.opens.Load() != 3 {
+					t.Fatalf("new grant status %d, opens %d", w.Code, f.opens.Load())
+				}
+				for _, req := range []*http.Request{r, other} {
+					req.Header.Set("Range", "bytes=0-3")
+					if w := f.serve(req); w.Code != 206 {
+						t.Fatal(w.Code)
+					}
+				}
+				if f.opens.Load() != 4 {
+					t.Fatal("expected exactly one eviction", f.opens.Load())
+				}
+			case "changed digest":
+				f.payload = strings.ToUpper(rangePayload)
+				f.entry.Digest = fmt.Sprintf("%x", sha256.Sum256([]byte(f.payload)))
+				r.Header.Set("If-Match", `"`+f.entry.Digest+`"`)
+				r.Header.Set("Range", "bytes=0-3")
+				if w := f.serve(r); w.Code != 206 || w.Body.String() != f.payload[:4] || f.opens.Load() != 2 {
+					t.Fatalf("new version status %d, bytes %q, opens %d", w.Code, w.Body.String(), f.opens.Load())
+				}
+			}
+			f.assertClean(t)
+		})
+	}
+}

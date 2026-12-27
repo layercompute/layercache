@@ -20,6 +20,7 @@ import (
 // Each project can stage two active Fleet downloads. More readers share
 // the same verified file, without multiplying upstream GETs or disk usage.
 const fleetRangeReaders = 16
+const fleetRangeIdle = 15 * time.Second
 
 // Sharing requires the exact same authenticated grant, including its build
 // and connection revision. Never retain the bearer in the pool.
@@ -34,7 +35,9 @@ type fleetRangePool struct {
 }
 
 type fleetRangeStage struct {
-	readers int // protected by the pool mutex
+	readers int         // protected by the pool mutex
+	idle    *time.Timer // non-nil only between successful batches, under the pool mutex
+	done    bool        // final interval or failed reader, under the pool mutex
 	cancel  context.CancelFunc
 	opened  chan struct{} // publishes entry and openErr
 	start   chan struct{} // at least one valid range needs the body
@@ -46,14 +49,41 @@ type fleetRangeStage struct {
 	err     error
 }
 
-func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims) (*fleetRangeStage, func()) {
+// An idle file is fully verified and has no users. Release its disk reservation
+// before admitting another grant. Caller holds the pool mutex.
+func (p *fleetRangePool) dropIdle(k fleetRangeKey, stage *fleetRangeStage) {
+	stage.idle.Stop()
+	stage.idle = nil
+	delete(p.active, k)
+	stage.cancel()
+	stage.cleanup()
+}
+
+func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims, match string) (*fleetRangeStage, func(bool)) {
 	p := &s.fleetRanges
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	stage := p.active[k]
+	if stage != nil && stage.idle != nil {
+		if match != `"`+stage.entry.Digest+`"` {
+			p.dropIdle(k, stage)
+			stage = nil
+		} else {
+			stage.idle.Stop()
+			stage.idle = nil
+		}
+	}
 	if stage == nil {
 		if len(p.active) >= 2 {
-			return nil, nil
+			for key, other := range p.active {
+				if other.idle != nil {
+					p.dropIdle(key, other)
+					break
+				}
+			}
+			if len(p.active) >= 2 {
+				return nil, nil
+			}
 		}
 		if p.active == nil {
 			p.active = make(map[fleetRangeKey]*fleetRangeStage)
@@ -66,14 +96,33 @@ func (s *Server) joinFleetRange(k fleetRangeKey, claims access.Claims) (*fleetRa
 		stage = &fleetRangeStage{cancel: cancel, opened: make(chan struct{}), start: make(chan struct{}, 1), ready: make(chan struct{})}
 		p.active[k] = stage
 		go s.prepareFleetRange(ctx, k.key, stage)
-	} else if stage.readers == 0 || stage.readers >= fleetRangeReaders {
+	} else if (stage.readers == 0 && stage.done) || stage.readers >= fleetRangeReaders {
 		return nil, nil
 	}
 	stage.readers++
-	return stage, func() {
+	return stage, func(more bool) {
 		p.mu.Lock()
+		stage.done = stage.done || !more
 		stage.readers--
 		last := stage.readers == 0
+		if ttl := min(fleetRangeIdle, time.Until(claims.ExpiresAt)); last && !stage.done && ttl > 0 {
+			// A buffered proxy can finish every response before the worker
+			// requests its next intervals. Never refetch the whole object per batch.
+			var timer *time.Timer
+			timer = time.AfterFunc(ttl, func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if stage.idle == timer {
+					p.dropIdle(k, stage)
+				}
+			})
+			stage.idle = timer
+			p.mu.Unlock()
+			return
+		}
+		if last {
+			stage.done = true
+		}
 		p.mu.Unlock()
 		if !last {
 			return
@@ -176,12 +225,13 @@ func (s *Server) getFleetRange(w http.ResponseWriter, r *http.Request, key artif
 		return
 	}
 	k := fleetRangeKey{key: key, grant: sha256.Sum256([]byte(r.Header.Get("Authorization")))}
-	stage, leave := s.joinFleetRange(k, claims)
+	stage, leave := s.joinFleetRange(k, claims, match[0])
 	if stage == nil {
 		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
-	defer leave()
+	more := false
+	defer func() { leave(more) }()
 	select {
 	case <-ctx.Done():
 		return
@@ -231,7 +281,10 @@ func (s *Server) getFleetRange(w http.ResponseWriter, r *http.Request, key artif
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	w.WriteHeader(http.StatusPartialContent)
 	// A section is not a full Turbo hit. Only the worker sees reassembly.
-	_, _ = io.Copy(w, io.NewSectionReader(stage.file, first, length))
+	n, err := io.Copy(w, io.NewSectionReader(stage.file, first, length))
+	// Fleet's work queue uses more intervals than concurrent readers. The
+	// final interval ends the grace period even if earlier readers finish later.
+	more = err == nil && n == length && ctx.Err() == nil && last < entry.Size-1 && length < entry.Size/fleetRangeReaders
 }
 
 func fleetRangeError(w http.ResponseWriter, err error) {
