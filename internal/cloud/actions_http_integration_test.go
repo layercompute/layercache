@@ -212,6 +212,124 @@ func TestCloudHeadChecksObjectMetadataWithoutReading(t *testing.T) {
 	}
 }
 
+func TestCloudCorruptReadPreservesRepairedBlob(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		t.Run(fmt.Sprintf("alias=%t", alias), func(t *testing.T) {
+			f := newDirectFixture(t, 64<<10)
+			ctx := t.Context()
+			payload := []byte("repair without replacing the entry")
+			entry := f.put(t, f.key, artifact.Metadata{}, payload)
+			f.objects.mutex.Lock()
+			delete(f.objects.objects, f.store.blobKey(entry.Digest))
+			f.objects.mutex.Unlock()
+			broken, _, err := f.store.Get(ctx, f.key)
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("Get with missing object = %v", err)
+			}
+			repairKey := f.key
+			if alias {
+				repairKey.Native += "-alias"
+			}
+			f.put(t, repairKey, artifact.Metadata{}, payload)
+			if err := f.store.DeleteIfCurrent(ctx, broken); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stale retirement after repair = %v", err)
+			}
+			got, body, err := f.store.Get(ctx, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+			data, err := io.ReadAll(body)
+			if err != nil || !bytes.Equal(data, payload) || got.CloudEntryID != broken.CloudEntryID {
+				t.Fatalf("repaired publication did not survive: %v", err)
+			}
+		})
+	}
+}
+
+func TestCloudCorruptReadPreservesRepairAfterRollback(t *testing.T) {
+	for _, mode := range []string{"commit hook", "alias", "lost reply"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newDirectFixture(t, 64<<10)
+			ctx := t.Context()
+			payload := []byte("verified archive")
+			entry := f.put(t, f.key, artifact.Metadata{}, payload)
+			key := f.store.blobKey(entry.Digest)
+			f.objects.mutex.Lock()
+			object := f.objects.objects[key]
+			object.data = bytes.Repeat([]byte("!"), len(payload))
+			f.objects.objects[key] = object
+			f.objects.mutex.Unlock()
+			broken, body, err := f.store.Get(ctx, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.ReadAll(body)
+			body.Close()
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("expected corrupt tail, got %v", err)
+			}
+			repairKey := f.key
+			if mode == "alias" {
+				repairKey.Native += "-alias"
+			}
+			if mode == "lost reply" {
+				f.store.blobs = uploadCopyLostResponse{f.store.blobs}
+			}
+			_, _, err = f.store.putWithCommit(ctx, repairKey, artifact.Metadata{}, bytes.NewReader(payload), "",
+				func(context.Context, *sql.Tx, artifact.Entry) error { return errors.New("roll back after copy") })
+			if err == nil {
+				t.Fatal("unexpected metadata commit")
+			}
+			assertOwnedUploadBytes(t, ctx, f.store, f.key, payload, entry.Digest)
+			if err := f.store.DeleteIfCurrent(ctx, broken); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stale retirement after rollback = %v", err)
+			}
+			assertOwnedUploadBytes(t, ctx, f.store, f.key, payload, entry.Digest)
+		})
+	}
+}
+
+func TestCloudCorruptReadRetiresOnlyObservedPublication(t *testing.T) {
+	f := newDirectFixture(t, 64<<10)
+	ctx := t.Context()
+	entry := f.put(t, f.key, artifact.Metadata{}, []byte("first"))
+	f.objects.mutex.Lock()
+	delete(f.objects.objects, f.store.blobKey(entry.Digest))
+	f.objects.mutex.Unlock()
+	broken, _, err := f.store.Get(ctx, f.key)
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get with missing object = %v", err)
+	}
+	if err := f.store.DeleteIfCurrent(ctx, broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Head(ctx, f.key); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("HEAD after retirement = %v", err)
+	}
+
+	payload := []byte("rebuilt")
+	f.put(t, f.key, artifact.Metadata{}, payload)
+	observed, body, err := f.store.Get(ctx, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	if err := f.store.Delete(ctx, f.key); err != nil {
+		t.Fatal(err)
+	}
+	// Even a republication of identical bytes at the same clock tick is new.
+	f.put(t, f.key, artifact.Metadata{}, payload)
+	for _, stale := range []artifact.Entry{broken, observed, {Key: f.key}} {
+		if err := f.store.DeleteIfCurrent(ctx, stale); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("stale retirement = %v", err)
+		}
+	}
+	if got, err := f.store.Head(ctx, f.key); err != nil || got.Digest != observed.Digest {
+		t.Fatalf("replacement lost: %v, %v", got, err)
+	}
+}
+
 func TestActionsExplicitPinPreservesAcknowledgedHandoffUnderQuota(t *testing.T) {
 	if os.Getenv("LAYER_CACHE_QA_POSTGRES_URL") == "" {
 		t.Skip("requires disposable PostgreSQL")

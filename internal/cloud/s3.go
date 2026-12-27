@@ -198,7 +198,14 @@ func needsMultipartCopy(ctx context.Context, size int64) bool {
 }
 
 func (storage *s3BlobStore) Commit(ctx context.Context, staged stagedBlob, destination string) error {
+	// A copy can survive a lost reply or a PostgreSQL rollback. Publish its
+	// revision atomically with the bytes, even for an identical digest/ETag.
+	revision, err := randomToken("copy-")
+	if err != nil {
+		return err
+	}
 	metadata := map[string]string{
+		"layercache-revision":  revision,
 		"layercache-namespace": storage.namespace,
 		"layercache-state":     "committed",
 		"sha256":               staged.Digest,
@@ -207,7 +214,7 @@ func (storage *s3BlobStore) Commit(ctx context.Context, staged stagedBlob, desti
 	if needsMultipartCopy(ctx, staged.Size) {
 		return storage.commitMultipart(ctx, staged, destination, metadata)
 	}
-	_, err := storage.client.CopyObject(ctx, minio.CopyDestOptions{
+	_, err = storage.client.CopyObject(ctx, minio.CopyDestOptions{
 		Bucket: storage.bucket, Object: destination, ReplaceMetadata: true,
 		UserMetadata: metadata, ContentType: staged.MediaType,
 	}, minio.CopySrcOptions{Bucket: storage.bucket, Object: staged.Key})
@@ -274,36 +281,31 @@ func (storage *s3BlobStore) commitMultipart(ctx context.Context, staged stagedBl
 	return err
 }
 
+const missingBlobRevision = "missing"
+
 func (storage *s3BlobStore) Open(
 	ctx context.Context,
 	key string,
 	expectedDigest string,
 	expectedSize int64,
-) (io.ReadCloser, error) {
-	info, err := storage.client.StatObject(ctx, storage.bucket, key, minio.StatObjectOptions{})
+) (io.ReadCloser, string, error) {
+	info, err := storage.Stat(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		return nil, missingBlobRevision, ErrCorrupt
+	}
 	if err != nil {
-		if s3NotFound(err) {
-			return nil, ErrCorrupt
-		}
-		return nil, err
+		return nil, "", err
 	}
-	if info.Size != expectedSize {
-		return nil, ErrCorrupt
-	}
-	storedDigest := info.Metadata.Get("X-Amz-Meta-Sha256")
-	if storedDigest == "" {
-		storedDigest = info.UserMetadata["sha256"]
-	}
-	if storedDigest != "" && storedDigest != expectedDigest {
-		return nil, ErrCorrupt
+	if info.Size != expectedSize || info.Digest != "" && info.Digest != expectedDigest {
+		return nil, info.Revision, ErrCorrupt
 	}
 	object, err := storage.client.GetObject(ctx, storage.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	return &verifiedObject{
 		body: object, hash: sha256.New(), expectedDigest: expectedDigest, expectedSize: expectedSize,
-	}, nil
+	}, info.Revision, nil
 }
 
 func (storage *s3BlobStore) Stat(ctx context.Context, key string) (blobInfo, error) {
@@ -331,6 +333,12 @@ func (storage *s3BlobStore) stat(ctx context.Context, key string, checksum bool)
 		digest = info.UserMetadata["sha256"]
 	}
 	result := blobInfo{Key: info.Key, Digest: digest, Size: info.Size, LastModified: info.LastModified.UTC()}
+	revision := info.Metadata.Get("X-Amz-Meta-Layercache-Revision")
+	if revision == "" {
+		revision = info.UserMetadata["layercache-revision"]
+	}
+	// Include provider identity for archives created before revision metadata.
+	result.Revision = fmt.Sprintf("object:%q:%q:%q:%d", revision, info.VersionID, info.ETag, info.LastModified.UnixNano())
 	if checksum && info.ChecksumSHA256 != "" {
 		decoded, err := base64.StdEncoding.DecodeString(info.ChecksumSHA256)
 		if err != nil || len(decoded) != sha256.Size {

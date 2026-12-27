@@ -59,7 +59,10 @@ type Entry struct {
 	Size      int64
 	Metadata  Metadata
 	CreatedAt time.Time
-	poolStore *Store
+	// Hosted reads distinguish entry replacement from in-place blob repair.
+	CloudEntryID      int64  `json:"-"`
+	CloudBlobRevision string `json:"-"`
+	poolStore         *Store
 }
 
 type Stats struct {

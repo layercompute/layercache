@@ -1027,7 +1027,7 @@ func (reader *chunkSequenceReader) Read(buffer []byte) (int, error) {
 				return 0, io.EOF
 			}
 			chunk := reader.chunks[reader.index]
-			body, err := reader.blobs.Open(reader.ctx, chunk.objectKey, chunk.digest, chunk.size)
+			body, _, err := reader.blobs.Open(reader.ctx, chunk.objectKey, chunk.digest, chunk.size)
 			if err != nil {
 				return 0, err
 			}

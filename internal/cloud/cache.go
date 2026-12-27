@@ -349,11 +349,13 @@ func (store *Store) Get(ctx context.Context, key artifact.Key) (artifact.Entry, 
 	if err != nil {
 		return artifact.Entry{}, nil, err
 	}
-	body, err := store.blobs.Open(ctx, store.blobKey(entry.Digest), entry.Digest, entry.Size)
+	body, revision, err := store.blobs.Open(ctx, store.blobKey(entry.Digest), entry.Digest, entry.Size)
+	entry.CloudBlobRevision = revision
 	if err != nil {
 		store.releaseReadLease(leaseID)
 		if errors.Is(err, ErrCorrupt) {
-			return artifact.Entry{}, nil, ErrCorrupt
+			// Preserve the observed publication for conditional retirement.
+			return entry, nil, ErrCorrupt
 		}
 		return artifact.Entry{}, nil, store.safeError("open cloud artifact", err)
 	}
@@ -451,6 +453,19 @@ func (store *Store) Stats(ctx context.Context) (artifact.Stats, error) {
 }
 
 func (store *Store) Delete(ctx context.Context, key artifact.Key) error {
+	return store.delete(ctx, key, nil)
+}
+
+// DeleteIfCurrent retires only the publication observed by Get. A rebuild
+// can publish even the same digest under a new row while verification runs.
+func (store *Store) DeleteIfCurrent(ctx context.Context, entry artifact.Entry) error {
+	if entry.CloudEntryID <= 0 || entry.CloudBlobRevision == "" {
+		return ErrNotFound
+	}
+	return store.delete(ctx, entry.Key, &entry)
+}
+
+func (store *Store) delete(ctx context.Context, key artifact.Key, observed *artifact.Entry) error {
 	if err := store.validateKey(key); err != nil {
 		return err
 	}
@@ -462,6 +477,32 @@ func (store *Store) Delete(ctx context.Context, key artifact.Key) error {
 	usage, err := store.lockProject(ctx, transaction)
 	if err != nil {
 		return err
+	}
+	if observed != nil {
+		// commitStaged holds this same project lock through copy and commit.
+		current, err := readEntry(ctx, transaction, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return store.safeError("check cloud publication before retirement", err)
+		}
+		if current.CloudEntryID != observed.CloudEntryID || current.Digest != observed.Digest {
+			return ErrNotFound
+		}
+		// Check the object itself under the publication lock. An S3 repair
+		// can succeed even when its metadata transaction never commits.
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		info, err := store.blobs.Stat(probe, store.blobKey(current.Digest))
+		cancel()
+		if errors.Is(err, ErrNotFound) {
+			info.Revision = missingBlobRevision
+		} else if err != nil {
+			return store.safeError("check cloud object before retirement", err)
+		}
+		if info.Revision != observed.CloudBlobRevision {
+			return ErrNotFound
+		}
 	}
 	removed, _, _, err := store.deleteEntry(ctx, transaction, key)
 	if err != nil {
@@ -708,12 +749,12 @@ func readEntry(ctx context.Context, query interface {
 	entry.Key = key
 	var metadataJSON []byte
 	err := query.QueryRowContext(ctx, `
-		SELECT digest, size_bytes, metadata_json, created_at
+		SELECT digest, size_bytes, metadata_json, created_at, entry_id
 		FROM layercache_entries_v1
 		WHERE project_id = $1 AND integration = $2 AND compatibility = $3
 			AND native_key = $4 AND version = $5 AND ref_scope = $6`,
 		key.Project, key.Integration, key.Compatibility, key.Native, key.Version, key.Ref).
-		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt)
+		Scan(&entry.Digest, &entry.Size, &metadataJSON, &entry.CreatedAt, &entry.CloudEntryID)
 	if err != nil {
 		return artifact.Entry{}, err
 	}
