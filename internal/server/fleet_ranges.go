@@ -130,8 +130,9 @@ func (s *Server) retireFleetRange(ctx context.Context, entry artifact.Entry) err
 		return errFleetRetirement
 	}
 	// A concurrent multipart copy can hold the quota lock for many seconds.
-	// Stay within the stage deadline and report contention to every reader.
-	cleanup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// Once corruption is proven, finish this bounded cleanup even if the
+	// last reader cancels. The worker keeps its slot until cleanup returns.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := store.DeleteIfCurrent(cleanup, entry); err != nil && !errors.Is(err, artifact.ErrNotFound) {
 		return errFleetRetirement

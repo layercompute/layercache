@@ -64,6 +64,9 @@ func checkMultipartCopy(t *testing.T, ctx context.Context, size int64) {
 					}
 					w.Header().Set("Last-Modified", "Thu, 29 Oct 2026 10:00:00 GMT")
 				case r.Method == http.MethodPost && query.Has("uploads"):
+					if r.Header.Get("X-Amz-Meta-Layercache-Revision") == "" {
+						t.Error("multipart initiation lost the object revision")
+					}
 					if r.Header.Get("X-Amz-Meta-Sha256") != digest || r.Header.Get("X-Amz-Meta-Size") != strconv.FormatInt(size, 10) || r.Header.Get("Content-Type") != "application/gzip" {
 						t.Error("multipart initiation lost committed object metadata")
 					}

@@ -90,6 +90,7 @@ type stagedBlob struct {
 
 type blobInfo struct {
 	Key          string
+	Revision     string
 	Digest       string
 	Size         int64
 	LastModified time.Time
@@ -105,7 +106,7 @@ type blobListResult struct {
 type blobStore interface {
 	Stage(context.Context, string, io.Reader, int64, string) (stagedBlob, error)
 	Commit(context.Context, stagedBlob, string) error
-	Open(context.Context, string, string, int64) (io.ReadCloser, error)
+	Open(context.Context, string, string, int64) (io.ReadCloser, string, error)
 	Stat(context.Context, string) (blobInfo, error)
 	StatChecksum(context.Context, string) (blobInfo, error)
 	Delete(context.Context, string) error

@@ -247,6 +247,49 @@ func TestCloudCorruptReadPreservesRepairedBlob(t *testing.T) {
 	}
 }
 
+func TestCloudCorruptReadPreservesRepairAfterRollback(t *testing.T) {
+	for _, mode := range []string{"commit hook", "alias", "lost reply"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newDirectFixture(t, 64<<10)
+			ctx := t.Context()
+			payload := []byte("verified archive")
+			entry := f.put(t, f.key, artifact.Metadata{}, payload)
+			key := f.store.blobKey(entry.Digest)
+			f.objects.mutex.Lock()
+			object := f.objects.objects[key]
+			object.data = bytes.Repeat([]byte("!"), len(payload))
+			f.objects.objects[key] = object
+			f.objects.mutex.Unlock()
+			broken, body, err := f.store.Get(ctx, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.ReadAll(body)
+			body.Close()
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("expected corrupt tail, got %v", err)
+			}
+			repairKey := f.key
+			if mode == "alias" {
+				repairKey.Native += "-alias"
+			}
+			if mode == "lost reply" {
+				f.store.blobs = uploadCopyLostResponse{f.store.blobs}
+			}
+			_, _, err = f.store.putWithCommit(ctx, repairKey, artifact.Metadata{}, bytes.NewReader(payload), "",
+				func(context.Context, *sql.Tx, artifact.Entry) error { return errors.New("roll back after copy") })
+			if err == nil {
+				t.Fatal("unexpected metadata commit")
+			}
+			assertOwnedUploadBytes(t, ctx, f.store, f.key, payload, entry.Digest)
+			if err := f.store.DeleteIfCurrent(ctx, broken); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stale retirement after rollback = %v", err)
+			}
+			assertOwnedUploadBytes(t, ctx, f.store, f.key, payload, entry.Digest)
+		})
+	}
+}
+
 func TestCloudCorruptReadRetiresOnlyObservedPublication(t *testing.T) {
 	f := newDirectFixture(t, 64<<10)
 	ctx := t.Context()

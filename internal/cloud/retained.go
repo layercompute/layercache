@@ -321,7 +321,7 @@ func (store *Store) OpenRetained(ctx context.Context, id string) (retained.Recei
 	if err = tx.Commit(); err != nil {
 		return retained.Receipt{}, nil, store.safeError("commit retained read admission", err)
 	}
-	body, err := store.blobs.Open(ctx, store.blobKey(receipt.Declaration.Digest), receipt.Declaration.Digest, receipt.Declaration.Size)
+	body, _, err := store.blobs.Open(ctx, store.blobKey(receipt.Declaration.Digest), receipt.Declaration.Digest, receipt.Declaration.Size)
 	if err != nil {
 		store.releaseReadLease(leaseID)
 		if errors.Is(err, ErrCorrupt) {

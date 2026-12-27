@@ -30,6 +30,7 @@ type rangeFixture struct {
 	opens, reads atomic.Int32
 	retired      atomic.Int32
 	retireErr    error
+	retireHook   func(context.Context) error
 	openErr      error
 	revoked      atomic.Bool
 	resume       chan struct{}
@@ -67,6 +68,9 @@ func (f *rangeFixture) DeleteIfCurrent(ctx context.Context, entry artifact.Entry
 		return artifact.ErrNotFound
 	}
 	f.retired.Add(1)
+	if f.retireHook != nil {
+		return f.retireHook(ctx)
+	}
 	return f.retireErr
 }
 
@@ -280,6 +284,38 @@ func TestFleetRangeRejectsCorruptOrRevokedStage(t *testing.T) {
 			}
 			f.assertClean(t)
 		})
+	}
+}
+
+func TestFleetRangeRetirementSurvivesLastReaderCancellation(t *testing.T) {
+	f := newRangeFixture(t)
+	f.payload = rangePayload[:len(rangePayload)-1] + "?"
+	r := f.request(t, "b12345", "bytes=0-1")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var cleanup context.Context
+	f.retireHook = func(ctx context.Context) error {
+		cleanup = ctx
+		close(entered)
+		<-release
+		return ctx.Err()
+	}
+	close(f.resume)
+	done := f.start(r.Clone(ctx))
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("retirement did not start")
+	}
+	cancel()
+	defer func() { close(release); <-done; f.assertClean(t) }()
+	f.waitReaders(t, 0)
+	deadline, bounded := cleanup.Deadline()
+	if !bounded || time.Until(deadline) > 30*time.Second || cleanup.Err() != nil {
+		t.Fatalf("retirement context after disconnect: deadline %v, error %v", deadline, cleanup.Err())
 	}
 }
 
