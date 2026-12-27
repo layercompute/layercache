@@ -84,6 +84,7 @@ type Store struct {
 	writeMu          sync.RWMutex
 	spaceMu          sync.Mutex
 	stagingMu        sync.Mutex
+	reclaimStaging   func()
 	stagingBytes     int64
 	uploadBytes      int64
 	probeSpace       func(string) (filesystemSpace, error)

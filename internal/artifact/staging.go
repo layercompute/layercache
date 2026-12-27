@@ -50,27 +50,45 @@ func (store *Store) beginArtifactStaging() *StagingLease {
 	return &StagingLease{store: store, limit: store.maxBytes}
 }
 
+// SetStagingReclaimer lets the runtime release idle reservations under shared
+// byte pressure. The callback runs outside stagingMu so it can release leases.
+func (store *Store) SetStagingReclaimer(reclaim func()) {
+	store.stagingMu.Lock()
+	store.reclaimStaging = reclaim
+	store.stagingMu.Unlock()
+}
+
 func (lease *StagingLease) grow(bytes int64) error {
-	if bytes < 0 {
-		return ErrStagingQuota
+	reclaim, err := lease.tryGrow(bytes)
+	if reclaim != nil {
+		reclaim()
+		// Recheck every limit after releasing the lock. Other reservations
+		// may have consumed the freed space, so retry admission only once.
+		_, err = lease.tryGrow(bytes)
 	}
+	return err
+}
+
+func (lease *StagingLease) tryGrow(bytes int64) (func(), error) {
 	store := lease.store
 	store.stagingMu.Lock()
 	defer store.stagingMu.Unlock()
 	if lease.released {
-		return errors.New("Local Cache staging lease is already released")
+		return nil, errors.New("Local Cache staging lease is already released")
 	}
 	if exceedsLimit(lease.bytes, bytes, lease.limit) ||
-		exceedsLimit(store.stagingBytes, bytes, store.transientStagingLimit()) ||
 		lease.upload && exceedsLimit(store.uploadBytes, bytes, store.maxBytes) {
-		return ErrStagingQuota
+		return nil, ErrStagingQuota
+	}
+	if exceedsLimit(store.stagingBytes, bytes, store.transientStagingLimit()) {
+		return store.reclaimStaging, ErrStagingQuota
 	}
 	lease.bytes += bytes
 	store.stagingBytes += bytes
 	if lease.upload {
 		store.uploadBytes += bytes
 	}
-	return nil
+	return nil, nil
 }
 
 func (lease *StagingLease) shrink(bytes int64) {
