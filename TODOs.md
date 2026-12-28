@@ -105,9 +105,15 @@ records the proposal; implementation and actual-device savings remain open.
   All 115 tests passed in a 26m 58s gate with the original xcresult and
   matching JS digests. Source download and import took 121 s. Independent
   JS preparation timed out at 120 s during compilation, so only XCTest
-  qualified. Verify [incremental sources](https://github.com/layercompute/layerfleet/pull/352)
-  and [cold preparation](https://github.com/layercompute/layerfleet/pull/353)
-  on a newer checked main commit before counting combined hits.
+  qualified. The [incremental run](https://github.com/relayphone/relay/actions/runs/52408743977)
+  used [Relay’s pinned CLI](https://github.com/relayphone/relay/commit/f2ce00bc8cff85282085da0bd8c51c12b56cf158)
+  and [Fleet’s cold preparation window](https://github.com/layercompute/layerfleet/pull/353).
+  The Mac downloaded 2.09 MB in 6.4 s and imported it in 0.74 s.
+  JS finished in 50.5 s. Both products missed and setup took 322 s.
+  All 115 tests passed in a 16m 01s gate. Proof artifact 18099435026
+  retained the xcresult and matching JS digests. Hermes embedded distinct
+  input paths, so the app could not qualify. Verify [stable Hermes inputs](https://github.com/relayphone/relay/pull/5311)
+  on a fresh seed before counting combined hits.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
