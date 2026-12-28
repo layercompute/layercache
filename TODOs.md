@@ -96,7 +96,11 @@ records the proposal; implementation and actual-device savings remain open.
   [single-runner admission](https://github.com/relayphone/relay/commit/6b1d5caf04a05717a2c76a4907da3705b07f72c3),
   the [retry](https://github.com/relayphone/relay/actions/runs/52368191284)
   reached compilation in 83 s but lost the owned Mac before testing.
-  Neither run counts as a verified remote hit.
+  The [control](https://github.com/relayphone/relay/actions/runs/52380315670)
+  reused XCTest, ran Xcode once and passed all 115 tests in 16m 32s.
+  App qualification rejected the Expo configuration. Verify
+  [Relay’s CI setting](https://github.com/relayphone/relay/commit/ee3e403b4dda1db82f55b0461b4f5f712dbec43f)
+  on a fresh seed before counting combined hits.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
