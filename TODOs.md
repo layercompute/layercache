@@ -63,12 +63,27 @@ records the proposal; implementation and actual-device savings remain open.
   [attempt 21](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/21)
   passed all 115 tests but took 1,961 s to seed a larger 1,092 MB archive.
   The [worker](https://us.posthog.com/project/771702/events/5d47ddc1-8dce-4e1d-a7ba-9d0b1123dc76/2026-12-28T09%3A26%3A03.182Z?event=layerfleet_backend_operation)
-  spent 880 s building the app and 585 s saving the archive. A trial repack
-  without the implicit module cache measured 417 MB. LayerCache and Fleet
-  need to verify an archive below 650 MB and five consecutive fresh remote
-  hits in PostHog. Each must restore in under 90 s including lookup, avoid
-  app recompilation and finish the workflow in under eight minutes with all
-  115 tests passing.
+  spent 880 s building the app and 585 s saving the archive.
+  On December 28, [Fleet #338](https://github.com/layercompute/layerfleet/commit/ab9d905bf96a6873e1f9f279408ad37d0637d82e)
+  and [LayerCache #163](https://github.com/layercompute/layercache/commit/586f519542819c39a74812e768f000ba25236162)
+  went live. [Attempt 22](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/22)
+  seeded 417,667,676 bytes in a 1,038 s workflow, below the 650 MB size target.
+  [23](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/23),
+  [24](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/24),
+  [25](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/25)
+  and [26](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/26)
+  restored in 85.5, 96.5, 99.7 and 96.0 s including lookup. Workflows took
+  673, 616, 545 and 620 s. All four skipped C and Swift app compilation,
+  rebuilt the tests and passed the same 115 cases. [Extraction](https://us.posthog.com/project/771702/events/83246e4f-4fc2-4883-b570-688735b08134/2026-12-28T10%3A48%3A17.617Z?event=layerfleet_backend_operation)
+  took 23–37 s. [Attempt 27](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/27)
+  resumed 16 partial ranges but fell back to a clean build after receiving
+  42 MB in 65 s. The worker lost its backend connection during compilation.
+  Fleet moved the lease and the job failed before testing. A trial repack
+  without the linked executable and its debug symbols measured 367 MB.
+  LayerCache and Fleet still need five consecutive
+  fresh remote hits in PostHog. Each must restore in under 90 s including
+  lookup, avoid app recompilation and finish the workflow in under eight
+  minutes with all 115 tests passing.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.

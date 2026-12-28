@@ -836,7 +836,7 @@ func (server *Server) getTurbo(writer http.ResponseWriter, request *http.Request
 		entry, err := server.store.Head(request.Context(), key)
 		if err == nil && entry.Metadata.Values["origin"] != "public" {
 			setTurboHeaders(writer, entry, server.config.Role)
-			if claims.Fleet != nil && entry.Size >= 384<<20 {
+			if claims.Fleet != nil && entry.Size >= 320<<20 {
 				setFleetRangeHeaders(writer, entry)
 				writer.Header().Set("X-LayerCache-Range-Readers", strconv.Itoa(fleetRangeReaders))
 			}
