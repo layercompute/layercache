@@ -4,7 +4,9 @@ Start with one Team Cache endpoint per project. PostgreSQL owns project records,
 
 ## Build and configure
 
-Build the API image with `docker build -t layercache:tested .`. The Dockerfile pins both base image manifests, builds without CGO, and runs as UID 65532. Record the resulting image digest for deployment. The image supports Team Cache API processes. It does not contain Git, Docker, QEMU, or a Public Build worker.
+Build the API image with `docker build -t layercache:tested .` on a trusted BuildKit builder. Builds for the same target OS and architecture share a writable Go compiler cache on that builder. Keep untrusted builds on separate builders. If BuildKit evicts the cache, Go recompiles as needed.
+
+The Dockerfile pins both base image manifests, builds without CGO, and runs as UID 65532. Record the resulting image digest for deployment. The image supports Team Cache API processes. It does not contain Git, Docker, QEMU, or a Public Build worker.
 
 Create a dedicated configuration directory and state directory owned by the service UID, with mode 0700. Run the installed CLI's `setup --role team --non-interactive` as that user. Set `--data-dir /var/lib/layercache`, `--listen 0.0.0.0:7437`, the canonical project/repository/default ref, PostgreSQL and S3 settings, initial quota, and Team membership. Pass credentials with the protected `--*-file` flags described in the main README. The resulting config must remain mode 0600. For the container image, run setup in the image with those directories mounted at `/etc/layercache` and `/var/lib/layercache`; this preserves the ownership marker's container paths.
 
