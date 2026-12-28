@@ -84,6 +84,13 @@ records the proposal; implementation and actual-device savings remain open.
   fresh remote hits in PostHog. Each must restore in under 90 s including
   lookup, avoid app recompilation and finish the workflow in under eight
   minutes with all 115 tests passing.
+  December 28 extension for [Fleet](https://github.com/layercompute/layerfleet/pull/341)
+  and [Relay CI](https://github.com/relayphone/relay/pull/5226) owners.
+  Reuse Release simulator binaries and independently keyed XCTest products on JS-only
+  changes. Overlap downloads with setup, regenerate current JS and assets,
+  run every test and retain fresh proof. Qualify ten consecutive remote
+  hits with restore under 30 s, native preparation under 60 s and the
+  complete gate under four minutes. Count failures and fallbacks.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
