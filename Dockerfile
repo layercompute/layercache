@@ -6,7 +6,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -o /out/layercache ./cmd/layercache
+RUN --mount=type=cache,id=layercache-go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build,sharing=shared \
+    GOCACHE=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -buildvcs=false -o /out/layercache ./cmd/layercache
 RUN mkdir -p /out/state /out/config
 
 # Team Cache API image. KVM workers run on dedicated native hosts separately.
