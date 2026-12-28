@@ -59,7 +59,16 @@ records the proposal; implementation and actual-device savings remain open.
   and [20](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/20)
   restored 948 MB remotely in 118, 129 and 136 s including lookup. All three
   passed the same 115 tests in 516, 512 and 506 s. Network speed varied.
-  LayerCache and Fleet still need repeat restores within 120 s.
+  With [Fleet #337](https://github.com/layercompute/layerfleet/commit/aa14650497a89c9669fc70f290b7c73d6d4d27f0),
+  [attempt 21](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/21)
+  passed all 115 tests but took 1,961 s to seed a larger 1,092 MB archive.
+  The [worker](https://us.posthog.com/project/771702/events/5d47ddc1-8dce-4e1d-a7ba-9d0b1123dc76/2026-12-28T09%3A26%3A03.182Z?event=layerfleet_backend_operation)
+  spent 880 s building the app and 585 s saving the archive. A trial repack
+  without the implicit module cache measured 417 MB. LayerCache and Fleet
+  need to verify an archive below 650 MB and five consecutive fresh remote
+  hits in PostHog. Each must restore in under 90 s including lookup, avoid
+  app recompilation and finish the workflow in under eight minutes with all
+  115 tests passing.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
