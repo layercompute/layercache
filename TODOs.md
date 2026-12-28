@@ -50,10 +50,16 @@ records the proposal; implementation and actual-device savings remain open.
   timed out at 662 MB. Attempts 7 and 8 restored 1.85 GB in 237 and 232 s.
   [#159](https://github.com/layercompute/layercache/pull/159) and
   [Fleet #331](https://github.com/layercompute/layerfleet/pull/331) shipped.
-  [Attempt 9](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/9)
-  passed all 115 tests in a 581 s workflow. Sixteen fixed ranges still took
-  224 s to restore. LayerCache and Fleet own verifying repeat restores of
-  the smaller archive inside 120 s and comparing the full native workflow.
+  Relay [attempt 9](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/9)
+  and [10](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/10)
+  took 581 and 608 s end to end. With [LayerCache #161](https://github.com/layercompute/layercache/commit/aba570e16585f598f241a8fbed7f22c7665f21db)
+  and [Fleet #335](https://github.com/layercompute/layerfleet/commit/c29b14133104daf2a55c318b1d9dfcf76766d2ab)
+  live, [18](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/18),
+  [19](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/19)
+  and [20](https://github.com/relayphone/relay/actions/runs/52120908403/attempts/20)
+  restored 948 MB remotely in 118, 129 and 136 s including lookup. All three
+  passed the same 115 tests in 516, 512 and 506 s. Network speed varied.
+  LayerCache and Fleet still need repeat restores within 120 s.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
