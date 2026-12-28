@@ -98,9 +98,16 @@ records the proposal; implementation and actual-device savings remain open.
   reached compilation in 83 s but lost the owned Mac before testing.
   The [control](https://github.com/relayphone/relay/actions/runs/52380315670)
   reused XCTest, ran Xcode once and passed all 115 tests in 16m 32s.
-  App qualification rejected the Expo configuration. Verify
+  App qualification rejected the Expo configuration. With
   [Relay’s CI setting](https://github.com/relayphone/relay/commit/ee3e403b4dda1db82f55b0461b4f5f712dbec43f)
-  on a fresh seed before counting combined hits.
+  the [next seed](https://github.com/relayphone/relay/actions/runs/52398099373)
+  matched Expo configuration and runtime fingerprints. Both products missed.
+  All 115 tests passed in a 26m 58s gate with the original xcresult and
+  matching JS digests. Source download and import took 121 s. Independent
+  JS preparation timed out at 120 s during compilation, so only XCTest
+  qualified. Verify [incremental sources](https://github.com/layercompute/layerfleet/pull/352)
+  and [cold preparation](https://github.com/layercompute/layerfleet/pull/353)
+  on a newer checked main commit before counting combined hits.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
