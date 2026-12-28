@@ -91,6 +91,12 @@ records the proposal; implementation and actual-device savings remain open.
   run every test and retain fresh proof. Qualify ten consecutive remote
   hits with restore under 30 s, native preparation under 60 s and the
   complete gate under four minutes. Count failures and fallbacks.
+  The [seed](https://github.com/relayphone/relay/actions/runs/52357674760)
+  passed 115 tests in 21m 40s and qualified only XCTest. With
+  [single-runner admission](https://github.com/relayphone/relay/commit/6b1d5caf04a05717a2c76a4907da3705b07f72c3),
+  the [retry](https://github.com/relayphone/relay/actions/runs/52368191284)
+  reached compilation in 83 s but lost the owned Mac before testing.
+  Neither run counts as a verified remote hit.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
