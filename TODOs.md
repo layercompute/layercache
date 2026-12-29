@@ -181,11 +181,19 @@ records the proposal; implementation and actual-device savings remain open.
   In a [replay of 29 first-parent changes](https://github.com/relayphone/relay/compare/f73f510fdfd28f8515c82ff5770777aab69a05cf...d6ed556612ee2005bbb27abf0bda9d1352a83534),
   both source keys stayed stable on 25 changes, up from 15. Worker setup,
   toolchain and archive verification still determine actual hits.
-  [Fleet #361](https://github.com/layercompute/layerfleet/pull/361) tests
-  sending only changed bytes after refreshing the app. A synthetic
+  [Fleet #361](https://github.com/layercompute/layerfleet/commit/ceb8fd17a21d76630b210a8e0276a4a968bfa945)
+  [deployed](https://github.com/layercompute/layerfleet/actions/runs/52532272796)
+  support for sending only changed bytes after refreshing the app. A synthetic
   81,909,538-byte ZIP needed 10,560,017 bytes and seven copy ranges.
-  The reconstructed SHA-256 matched. Fleet owns live qualification on the
-  owned Mac. Check the confirmed delta size, upload time and whole gate
+  The reconstructed SHA-256 matched.
+  The [seed on 77d13c1](https://github.com/relayphone/relay/actions/runs/52535101838)
+  verified worker `49981ad2` on the owned Mac. Artifact 18149924264
+  retained 137 fresh passes, matching JS digests and the xcresult.
+  Both products missed, resetting the streak to zero. The [worker](https://us.posthog.com/project/771702/events/b5d40715-2860-4977-922a-5d336611bf9e/2026-12-29T14%3A07%3A04.077Z?event=layerfleet_backend_operation)
+  uploaded the full 51,203,784-byte app in 9.9 s. The gate took 940 s.
+  The OTA tag advanced before replay. [Relay #5415](https://github.com/relayphone/relay/pull/5415)
+  proposes a read-only replay of the current accepted OTA.
+  Fleet owns live qualification on a hit. Check the confirmed delta size, upload time and whole gate
   against the [full upload](https://github.com/relayphone/relay/actions/runs/52508404987).
   Count fallback uploads and verify the new archive independently of its source.
   Keep reuse opt-in until ten consecutive gates meet all three timing
