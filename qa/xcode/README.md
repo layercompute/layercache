@@ -1,5 +1,33 @@
 # Native compiler cache qualification
 
+## Relay simulator products
+
+Run `python3 qa/xcode/relay_products.py` with GitHub CLI read access to
+Relay Actions. It reads the ten newest main dispatches of the native iOS
+gate, newest first. It never dispatches builds or changes release settings.
+Exit status zero means all ten qualified. A pending, unsuccessful or
+unverifiable gate stops the count. If an artifact request fails, the
+report keeps the newer results it already verified. A retry can count
+once and stops the scan at the earlier attempt. For retries the report
+measures from the earlier of the matching GitHub attempt's creation and
+start times through completion, including queueing and reporting.
+Missing attempt timing stops the count.
+
+Each gate must restore the Release app and XCTest products in under 30 s,
+finish both JS preparation and app refresh in under 60 s each, and complete
+in under 240 s from workflow creation through reporting. Preparation and
+refresh overlap. The report uses the longer duration. The check verifies
+the GitHub artifact digest, source, owned lease and product bindings, and
+requires distinct leases, test runs and xcresult roots. It trusts the
+gate's test verdict and pins the 137 test IDs in
+[the December 29 seed](https://github.com/relayphone/relay/actions/runs/52505439272).
+Review the suite before changing that digest. The report cannot infer how
+Fleet retained an archive from timing alone.
+
+Run `python3 qa/xcode/relay-products.test.py` for offline controls.
+
+## Compiler adapter
+
 `probe.sh` builds a small Objective-C and Swift program with real Xcode. Each
 consumer starts with fresh DerivedData and native CAS. The closed Layer Cache
 store is the only retained compiler cache. The cold and warm phases require

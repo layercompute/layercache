@@ -165,16 +165,19 @@ records the proposal; implementation and actual-device savings remain open.
   [worker](https://us.posthog.com/project/771702/events/06c45b4a-d456-4c4f-84d3-f779bcdfb167/2026-12-29T11%3A09%3A29.434Z?event=layerfleet_backend_operation)
   fetched both candidates in 13.4 s, but both keys missed. Server
   TypeScript and Go worker test edits invalidated both products and
-  cost 611.5 s in Xcode. [Relay #5382](https://github.com/relayphone/relay/pull/5382)
-  addresses this case. The [same-source replay](https://github.com/relayphone/relay/actions/runs/52508404987)
+  cost 611.5 s in Xcode. [Relay #5382](https://github.com/relayphone/relay/commit/87b4f4b52b3122e0eb0c6d44ec1582b99931ff59)
+  excludes those inputs. The [same-source replay](https://github.com/relayphone/relay/actions/runs/52508404987)
   took 232 s including queue and reporting. Artifact 18139291643
   matched the seed's JS and XCTest digests and all 137 test IDs, with a
   new lease, archive destination, test run and xcresult. The [worker](https://us.posthog.com/project/771702/events/05d89227-f19a-4eed-a59a-4bddf2ebd68d/2026-12-29T11%3A15%3A31.391Z?event=layerfleet_backend_operation)
   restored both products in 17.8 s, prepared JS in 39.8 s and skipped
-  native compilation. Test retention took 6.9 s entirely within app
-  refresh. Uploading the refreshed app took 38.7 s. This is the first
-  qualifying hit since the miss. Keep reuse opt-in until ten consecutive
-  gates meet all three timing targets with fresh tests.
+  native compilation. The Mac [confirmed](https://github.com/layercompute/layercache/pull/169)
+  that R2 retained the 52,614,043-byte XCTest archive in 6.9 s during
+  app refresh. Uploading the refreshed app took 38.7 s. This was the
+  first qualifying hit since the miss. LayerCache QA owns the
+  [streak check](qa/xcode/README.md#relay-simulator-products).
+  Keep reuse opt-in until ten consecutive gates meet all three timing
+  targets with fresh tests.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
