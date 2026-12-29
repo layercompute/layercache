@@ -134,8 +134,10 @@ async function inspect(run, attempt, api, changedInputs) {
       result[name] = "invalid";
     } else if (row.main === "failure") {
       result[name] = "disagreement";
+    } else if (row.main === "missing") {
+      result[name] = "missing";
     } else if (row.main !== "success") {
-      result[name] = ["skipped", "cancelled", "missing"].includes(row.main) ? "unavailable" : "invalid";
+      result[name] = ["skipped", "cancelled"].includes(row.main) ? "unavailable" : "invalid";
     } else if (attempt > 1 && !matching.length) {
       // Partial reruns can repeat an earlier result without allocating a job.
       result[name] = "inherited";
@@ -235,6 +237,10 @@ export function summarize({ observations, ...window }) {
         gap("invalid");
         continue;
       }
+      if (attempts.some(o => o.result[name] === "missing")) {
+        gap("missing");
+        continue;
+      }
       const first = attempts.find(o => o.attempt === 1);
       if (!first) {
         gap("missingFirstAttempt");
@@ -258,7 +264,7 @@ export function summarize({ observations, ...window }) {
     const current = evidence.filter(e => !e.changed.length).length;
     jobs[name] = {
       current, previousToolchain: evidence.length - current, disagreements, gaps, evidence,
-      meetsObservationTarget: completeWindow && !gaps.invalid && !gaps.missing &&
+      meetsObservationTarget: completeWindow && !gaps.invalid && !gaps.missing && !gaps.missingFirstAttempt &&
         !disagreements.length && current >= 10,
     };
   }

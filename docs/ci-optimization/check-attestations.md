@@ -36,7 +36,7 @@ verifies signatures and exact inputs at planning time. The report trusts
 that verdict. It cannot verify a signature from a log. It matches each
 observed pass to a first-attempt main job, runner label and required steps.
 Repeated receipt keys, PR runs, main heads and job IDs count once per job.
-A signed disagreement on any inspected attempt blocks that job, including
+A missing main result or signed disagreement on any attempt blocks that job, including
 when another job failed or a retry passed. Review `gaps` and `omitted`
 before interpreting zero observed disagreements.
 

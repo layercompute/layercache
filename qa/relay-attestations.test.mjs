@@ -82,6 +82,21 @@ test("ten distinct current passes meet only that job's target, nine do not", asy
   assert.equal((await report(group.slice(1))).jobs.fallow.meetsObservationTarget, false);
 });
 
+test("a missing signed main result on either attempt blocks ten other agreements", async () => {
+  for (const attempt of [1, 2]) {
+    const group = batch(11);
+    const retry = sample(11, 2);
+    const missing = attempt === 1 ? group[10] : retry;
+    missing.row.main = "missing";
+    missing.row.outcome = "ran, main disagreed (missing)";
+    missing.job = null;
+    const { jobs: { fallow } } = await report([...group, retry]);
+    assert.equal(fallow.meetsObservationTarget, false);
+    assert.equal(fallow.current, 10);
+    assert.equal(fallow.gaps.missing, 1);
+  }
+});
+
 test("a disagreement survives a retry, and duplicate receipt, PR, job or head cannot add a pass", async () => {
   const group = batch(16);
   group[1].row.key = group[0].row.key;
