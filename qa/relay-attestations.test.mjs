@@ -36,6 +36,13 @@ function batch(n) {
   return Array.from({ length: n }, (_, i) => sample(i + 1));
 }
 
+function miss(i, reason, attempt = 1, check = "fallow") {
+  const s = sample(i, attempt);
+  s.row = { mode: "observe", check, proven: false, reason, left_out: false,
+    main: "success", outcome: `ran: ${typeof reason === "string" ? reason : "private"}` };
+  return s;
+}
+
 async function report(samples, total, files = () => ["actions", "node", "package", "lock"]) {
   const runs = [...new Map(samples.map(s => [s.run.id, s.run])).values()];
   let calls = 0;
@@ -52,12 +59,13 @@ async function report(samples, total, files = () => ["actions", "node", "package
       }
       if (path === `actions/jobs/${gate.id}/logs`) {
         if (unavailable) throw new Error("private diagnostic");
-        return log(command, "CHECK_NEEDS: private", "##[endgroup]", row ? line(row) : "");
+        return log(command, "CHECK_NEEDS: private", "##[endgroup]", ...[row].flat().filter(Boolean).map(line));
       }
     }
     assert.fail("unexpected request");
   }, files);
   assert.equal(result.calls, calls);
+  assert.doesNotMatch(JSON.stringify(result.observations), /private|Bearer/);
   return summarize(result);
 }
 
@@ -146,6 +154,104 @@ test("misses, omissions, reduced work, incompatible runners and stale toolchains
   assert.equal(fallow.previousToolchain, 1);
   assert.deepEqual(fallow.evidence[0].changed, ["package.json"]);
   assert.deepEqual(fallow.gaps, { miss: 1, enforced: 1, unavailable: 1, incompatibleRunner: 1, incompleteSteps: 3 });
+});
+
+test("count unit-audio only on the current eight-vCPU runner", async () => {
+  const samples = batch(2);
+  for (const { job, row } of samples) {
+    job.name = row.check = "unit-audio";
+    job.steps = [
+      step("Check native resource gates and audio verification"),
+      step("Verify upstream celld and build completed-request retirement repair"),
+      step("Build the Worker bundle used by the release image"),
+      step("Prove the Worker on celld with real room audio"),
+    ];
+  }
+  samples[1].job.labels = ["celesto-xl"];
+  const audio = (await report(samples)).jobs["unit-audio"];
+  assert.deepEqual(audio.evidence.map(e => e.job), [samples[1].job.id]);
+  assert.deepEqual(audio.gaps, { incompatibleRunner: 1 });
+});
+
+test("classify first-attempt misses per signed job without changing qualification", async () => {
+  const reasons = [
+    "no pull request Check passed on the same base and files",
+    "GitHub's test merge is not of this base, head and tree",
+    "the pull request changed the Check workflow",
+    "the pull request did not run and pass it",
+    'the pull request did not pass "Run fallow-rs/fallow@v3"',
+    "LayerCache answered 404",
+    "LayerCache answered 503",
+    "GitHub Actions metadata returned 404",
+    "GitHub's identity service answered 403",
+    "the lookup failed (TimeoutError)",
+    "a newer Check of the same pull request commit exists",
+    "the receipt is not signed by the pinned key",
+    "the pull request Check does not name the merge it tested",
+  ];
+  const misses = reasons.map((reason, i) => miss(i + 11, reason));
+  const others = ["unit", "unit-audio", "tooling", "desktop"];
+  misses[0].row = [misses[0].row, ...others.map(name => miss(11, "LayerCache answered 404", 1, name).row)];
+  const { jobs } = await report([...batch(10), ...misses]);
+  assert.deepEqual(jobs.fallow.missReasons, {
+    noMatchedBaseTree: 2, changedWorkflow: 1, jobNotRunOrPassed: 2,
+    missingReceipt: 1, registryResponse: 1, githubMetadata: 1, githubIdentity: 1,
+    lookupFailure: 1, policyWitness: 3,
+  });
+  assert.deepEqual(jobs.fallow.gaps, { miss: reasons.length });
+  assert.equal(jobs.fallow.meetsObservationTarget, true);
+  for (const name of others) {
+    assert.deepEqual(jobs[name].missReasons, { missingReceipt: 1 });
+    assert.equal(jobs[name].gaps.miss, 1);
+  }
+});
+
+test("unknown and malicious miss details never become report keys or values", async () => {
+  const reasons = [undefined, null, 404, ["LayerCache answered 404"], { toString: "private" },
+    "__proto__", "constructor", "toString", "Bearer private", "LayerCache answered 404\nprivate",
+    'the pull request did not pass "private"', "the lookup failed (private)"];
+  const result = await report(reasons.map((reason, i) => miss(i + 1, reason)));
+  assert.deepEqual(result.jobs.fallow.gaps, { miss: reasons.length });
+  assert.deepEqual(result.jobs.fallow.missReasons, { unknown: reasons.length });
+  assert.doesNotMatch(JSON.stringify(result), /private|__proto__|constructor|toString|Bearer/);
+});
+
+test("summarizing older observations or unrecognized categories still accounts for every miss", () => {
+  const result = { fallow: "miss", unit: "miss", "unit-audio": "miss", tooling: "miss", desktop: "miss" };
+  const observations = [
+    { run: 1, attempt: 1, result },
+    { run: 2, attempt: 1, result, missReasons: { fallow: "private", unit: "__proto__" } },
+  ];
+  const { jobs } = summarize({ observations, pending: [], omitted: [] });
+  for (const job of Object.values(jobs)) {
+    assert.deepEqual(job.missReasons, { unknown: 2 });
+    assert.deepEqual(job.gaps, { miss: 2 });
+  }
+});
+
+test("only count a miss when it survives duplicate, retry and disagreement checks", async () => {
+  const reason = "LayerCache answered 404";
+  const duplicate = miss(1, reason);
+  duplicate.row = [duplicate.row, duplicate.row];
+  const missing = sample(2);
+  missing.row = null;
+  const conflict = sample(3, 2);
+  conflict.row.main = "failure";
+  const invalid = sample(4, 2);
+  invalid.row.key = "bad";
+  const missingRetry = sample(5, 2);
+  missingRetry.row = null;
+  const result = await report([
+    duplicate, missing, miss(3, reason), conflict, miss(4, reason), invalid, miss(5, reason), missingRetry,
+    miss(6, reason, 2), sample(7), miss(7, reason, 2),
+    miss(8, reason), miss(8, "somebody ran this Check again", 2), miss(9, reason), sample(9, 2),
+  ]);
+  const { fallow } = result.jobs;
+  assert.deepEqual(result.omitted, [101, 106]);
+  assert.deepEqual(fallow.disagreements, [{ run: 103, gate: conflict.gate.id }]);
+  assert.equal(fallow.current, 1);
+  assert.deepEqual(fallow.gaps, { missing: 2, invalid: 1, missingFirstAttempt: 1, miss: 2 });
+  assert.deepEqual(fallow.missReasons, { missingReceipt: 2 });
 });
 
 test("ambiguous evidence and inaccessible logs block the target and stay private", async () => {

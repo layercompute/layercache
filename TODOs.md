@@ -419,8 +419,21 @@ records the proposal; implementation and actual-device savings remain open.
   race detector. [The deployed image](https://github.com/layercompute/layercache/commit/8c6a130bfd0de584b237105fde373ef1d9439fad)
   passed the offline fixture and went live at 22:17 UTC with both retained
   receipts intact. No request timing survived for the original two
-  misses. Classify the next live misses while keeping public
-  responses empty and fresh execution intact.
+  misses. On December 29 the [per-job report](qa/relay-attestations.mjs)
+  classified the first attempt without printing untrusted log text.
+  Fifteen [tests](qa/relay-attestations.test.mjs) passed. From 16:30
+  through 22:08 UTC, 12 of 13 inspected main runs lacked a passing
+  [base and tree match](https://github.com/relayphone/relay/actions/runs/52613414819).
+  [One changed the Check workflow](https://github.com/relayphone/relay/actions/runs/52618546081).
+  All five jobs had the same split. Another 28 runs were cancelled and
+  two were pending. None of these misses reached the registry.
+  At 22:30 UTC the portal and report followed [Relay #5486](https://github.com/relayphone/relay/commit/bce35536a7543efa413670a7571e1eae777407c4)
+  to `celesto-xl` for unit-audio. The policy digest and steps matched.
+  A portal restart returned transient 502s, then passed health and rejected
+  anonymous resolution with 401. All 92 stored blobs remained. Confirm a
+  fresh signed agreement on the new runner before counting it. Correlate
+  the next eligible registry miss with operator logs. Keep public responses
+  empty and fresh execution intact.
 
 - [ ] **Return verified receipts within Relay’s five-second client deadline.**
   December 26, LayerCache attestation owner. On [Relay #4891](https://github.com/relayphone/relay/pull/4891)

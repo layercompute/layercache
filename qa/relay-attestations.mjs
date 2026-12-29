@@ -7,7 +7,7 @@ const exec = promisify(execFile);
 const repo = "relayphone/relay";
 const migration = "2026-12-28T09:41:46Z";
 const inputs = [".github/actions", ".node-version", "package.json", "pnpm-lock.yaml"];
-// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at 693d757229.
+// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at bce35536a7.
 const checks = {
   unit: ["celesto-xl", {
     "Verify production admission through both real CLI entrypoints": 1,
@@ -15,7 +15,7 @@ const checks = {
     "Run unit integration and rollback proofs": 1,
     "Preserve the WhatsApp worker isolation receipt": 1,
   }],
-  "unit-audio": ["celesto-large", {
+  "unit-audio": ["celesto-xl", {
     "Check native resource gates and audio verification": 1,
     "Verify upstream celld and build completed-request retirement repair": 1,
     "Build the Worker bundle used by the release image": 1,
@@ -102,6 +102,49 @@ function stepsPassed(job, required) {
   });
 }
 
+// Relay's planner, registry and receipt verifier at beed4a7239. Keep log text
+// out of observations, including step names, HTTP statuses and error names.
+const missCategories = {
+  noMatchedBaseTree: reason => reason === "no pull request Check passed on the same base and files" ||
+    reason === "GitHub's test merge is not of this base, head and tree",
+  changedWorkflow: reason => reason === "the pull request changed the Check workflow",
+  jobNotRunOrPassed: (reason, required) => reason === "the pull request did not run and pass it" ||
+    Object.keys(required).some(step => reason === `the pull request did not pass "${step}"`),
+  // Resolve also returns 404 for ineligible or unavailable evidence.
+  missingReceipt: reason => reason === "LayerCache answered 404" || reason === "no receipt",
+  registryResponse: reason => /^LayerCache answered (?:\d{3}|too much)$/.test(reason),
+  githubIdentity: reason => /^GitHub's identity service answered (?:\d{3}|too much)$/.test(reason),
+  githubMetadata: reason => /^GitHub Actions metadata returned \d{3}$/.test(reason),
+  lookupFailure: reason => /^the lookup failed \((?:AbortError|TimeoutError|TypeError|SyntaxError|Error)\)$/.test(reason),
+  policyWitness: reason => [
+    "main's tree lacks a workflow or toolchain file",
+    "the pull request Check does not name the merge it tested",
+    "GitHub shows no pull request for this commit, or not yet",
+    "main did not get this commit from the pull request that was tested",
+    "GitHub's list does not show this Check as passed, or not yet",
+    "a newer Check of the same pull request commit exists",
+    "GitHub does not say which runner the pull request used",
+    "this job may not request a GitHub identity",
+    "GitHub's identity address is not secure",
+    "GitHub gave no identity",
+    "no LayerCache key is pinned here",
+    "the expected receipt is incomplete",
+    "the receipt is not strict Base64",
+    "the receipt is too large",
+    "the receipt is not signed by the pinned key",
+    "the receipt's signature is wrong",
+    "the receipt has no valid time",
+    "the receipt is for something else",
+    "the receipt is not valid at this time",
+    "the receipt names another time than GitHub",
+  ].includes(reason),
+};
+
+function missReason(reason, required) {
+  if (typeof reason !== "string") return "unknown";
+  return Object.keys(missCategories).find(key => missCategories[key](reason, required)) ?? "unknown";
+}
+
 async function inspect(run, attempt, api, changedInputs) {
   const { total_count, jobs } = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
   requireEvidence(total_count === jobs.length && jobs.length <= 100);
@@ -112,7 +155,7 @@ async function inspect(run, attempt, api, changedInputs) {
   requireEvidence(gateSteps.length === 1 && gateSteps[0].status === "completed" &&
     ["success", "failure"].includes(gateSteps[0].conclusion));
   const rows = decisions(await api(`actions/jobs/${gate.id}/logs`));
-  const result = {};
+  const result = {}, missReasons = {};
   for (const [name, [label, required]] of Object.entries(checks)) {
     const row = rows.get(name);
     const matching = jobs.filter(j => j.name === name);
@@ -127,6 +170,7 @@ async function inspect(run, attempt, api, changedInputs) {
     }
     if (!row.proven) {
       result[name] = "miss";
+      if (attempt === 1) missReasons[name] = missReason(row.reason, required);
       continue;
     }
     if (row.mode !== "observe" || row.left_out !== false) {
@@ -159,7 +203,7 @@ async function inspect(run, attempt, api, changedInputs) {
   const signed = Object.values(result).filter(v => typeof v === "object");
   requireEvidence(new Set(signed.map(v => v.pr)).size <= 1 &&
     new Set(signed.map(v => v.key)).size === signed.length);
-  return { run: run.id, attempt, gate: gate.id, head: run.head_sha, result,
+  return { run: run.id, attempt, gate: gate.id, head: run.head_sha, result, missReasons,
     changed: signed.length ? await changedInputs(run.head_sha) : [] };
 }
 
@@ -226,7 +270,7 @@ export function summarize({ observations, ...window }) {
   const jobs = {};
   const completeWindow = !window.truncated && !window.omitted.length && !window.pending.length;
   for (const name of Object.keys(checks)) {
-    const evidence = [], disagreements = [], gaps = {};
+    const evidence = [], disagreements = [], gaps = {}, missReasons = {};
     const keys = new Set(), prs = new Set(), heads = new Set(), ids = new Set();
     function gap(reason) {
       gaps[reason] = (gaps[reason] ?? 0) + 1;
@@ -253,6 +297,11 @@ export function summarize({ observations, ...window }) {
       const row = first.result[name];
       if (typeof row === "string") {
         gap(row);
+        if (row === "miss") {
+          const reason = first.missReasons?.[name];
+          const key = typeof reason === "string" && Object.hasOwn(missCategories, reason) ? reason : "unknown";
+          missReasons[key] = (missReasons[key] ?? 0) + 1;
+        }
         continue;
       }
       if (keys.has(row.key) || prs.has(row.pr) || heads.has(first.head) || ids.has(row.job)) {
@@ -267,7 +316,7 @@ export function summarize({ observations, ...window }) {
     }
     const current = evidence.filter(e => !e.changed.length).length;
     jobs[name] = {
-      current, previousToolchain: evidence.length - current, disagreements, gaps, evidence,
+      current, previousToolchain: evidence.length - current, disagreements, gaps, missReasons, evidence,
       meetsObservationTarget: completeWindow && !gaps.invalid && !gaps.missing && !gaps.missingFirstAttempt &&
         !disagreements.length && current >= 10,
     };
