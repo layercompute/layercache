@@ -84,6 +84,35 @@ records the proposal; implementation and actual-device savings remain open.
   fresh remote hits in PostHog. Each must restore in under 90 s including
   lookup, avoid app recompilation and finish the workflow in under eight
   minutes with all 115 tests passing.
+  December 28 extension for [Fleet](https://github.com/layercompute/layerfleet/pull/341)
+  and [Relay CI](https://github.com/relayphone/relay/pull/5226) owners.
+  Reuse Release simulator binaries and independently keyed XCTest products on JS-only
+  changes. Overlap downloads with setup, regenerate current JS and assets,
+  run every test and retain fresh proof. Qualify ten consecutive remote
+  hits with restore under 30 s, native preparation under 60 s and the
+  complete gate under four minutes. Count failures and fallbacks.
+  The [first seed](https://github.com/relayphone/relay/actions/runs/52357674760)
+  qualified only XCTest. The [incremental run](https://github.com/relayphone/relay/actions/runs/52408743977)
+  used [Relay’s pinned CLI](https://github.com/relayphone/relay/commit/f2ce00bc8cff85282085da0bd8c51c12b56cf158)
+  and [Fleet’s cold preparation window](https://github.com/layercompute/layerfleet/pull/353).
+  The Mac downloaded 2.09 MB in 6.4 s and imported it in 0.74 s.
+  Hermes embedded distinct input paths, so the app could not qualify.
+  With [stable Hermes inputs](https://github.com/relayphone/relay/commit/d77dd9fc759b0c51fd6ae78cf83be24e0320580e)
+  and [scoped Pods setup](https://github.com/relayphone/relay/commit/380709c0d935eb0bc5a0a9bdcccb83d77b8f98be),
+  the [December 29 seed](https://github.com/relayphone/relay/actions/runs/52419163291)
+  qualified both products. Xcode and standalone Hermes produced identical
+  bundles. Artifact 18100764685 verified the xcresult, JS digests and 137
+  fresh passes including the original 115. PostHog recorded two misses
+  and two Xcode invocations. Another lease overlapped the 11m 43s gate.
+  Two runs on the same source reused both products with no Xcode builds.
+  The [first](https://github.com/relayphone/relay/actions/runs/52421079813)
+  took 5m 26s with another lease present and a 110.9 s device download.
+  The [isolated run](https://github.com/relayphone/relay/actions/runs/52421903719)
+  took 4m 05s. PostHog measured 16.3 s for product downloads and 18.3 s
+  for LFS verification. Both retained the same 137 fresh test passes,
+  JS digests and xcresult evidence in artifacts 18102856805 and 18104060591.
+  Neither met the four-minute target. Keep reuse opt-in until ten consecutive
+  qualifying runs demonstrate the gain across JS changes.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
