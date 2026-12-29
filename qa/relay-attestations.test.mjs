@@ -52,7 +52,7 @@ async function report(samples, total, files = () => ["actions", "node", "package
       }
       if (path === `actions/jobs/${gate.id}/logs`) {
         if (unavailable) throw new Error("private diagnostic");
-        return log(command, "CHECK_NEEDS: private", "##[endgroup]", line(row));
+        return log(command, "CHECK_NEEDS: private", "##[endgroup]", row ? line(row) : "");
       }
     }
     assert.fail("unexpected request");
@@ -111,6 +111,17 @@ test("a disagreement survives a retry, and duplicate receipt, PR, job or head ca
   assert.equal(fallow.gaps.duplicate, 4);
   assert.deepEqual(fallow.disagreements, [{ run: failed.run.id, gate: failed.gate.id }]);
   assert.equal(fallow.meetsObservationTarget, false);
+});
+
+test("retrying only another job leaves the first comparison intact", async () => {
+  const group = batch(10);
+  const retry = sample(10, 2);
+  retry.row = null;
+  const { jobs } = await report([...group, { ...retry, job: null }]);
+  assert.equal(jobs.fallow.current, 10);
+  assert.equal(jobs.fallow.meetsObservationTarget, true);
+  // An allocated job without its decision still blocks readiness.
+  assert.equal((await report([...group, retry])).jobs.fallow.meetsObservationTarget, false);
 });
 
 test("a partial retry repeats the comparison without adding fresh evidence", async () => {

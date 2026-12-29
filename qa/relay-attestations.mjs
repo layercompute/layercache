@@ -117,6 +117,10 @@ async function inspect(run, attempt, api, changedInputs) {
     const row = rows.get(name);
     const matching = jobs.filter(j => j.name === name);
     const job = matching[0];
+    if (!row && attempt > 1 && !matching.length) {
+      result[name] = "unselected";
+      continue;
+    }
     if (!row) {
       result[name] = matching.length === 1 && job.conclusion === "skipped" ? "skipped" : "missing";
       continue;
