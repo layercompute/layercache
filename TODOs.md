@@ -191,11 +191,23 @@ records the proposal; implementation and actual-device savings remain open.
   retained 137 fresh passes, matching JS digests and the xcresult.
   Both products missed, resetting the streak to zero. The [worker](https://us.posthog.com/project/771702/events/b5d40715-2860-4977-922a-5d336611bf9e/2026-12-29T14%3A07%3A04.077Z?event=layerfleet_backend_operation)
   uploaded the full 51,203,784-byte app in 9.9 s. The gate took 940 s.
-  The OTA tag advanced before replay. [Relay #5415](https://github.com/relayphone/relay/pull/5415)
-  proposes a read-only replay of the current accepted OTA.
-  Fleet owns live qualification on a hit. Check the confirmed delta size, upload time and whole gate
-  against the [full upload](https://github.com/relayphone/relay/actions/runs/52508404987).
-  Count fallback uploads and verify the new archive independently of its source.
+  [Relay #5415](https://github.com/relayphone/relay/commit/1853724d224393029c533c0eacfab3928ccb9f03)
+  enabled read-only replays of the current accepted OTA. On 77d13c1,
+  all three replays skipped release writes and reused both products.
+  Artifacts 18154962471, 18154697887 and 18154288808 verified matching
+  JS and XCTest digests, distinct app ZIPs, leases and xcresults, and
+  137 fresh passes each. The [first replay](https://github.com/relayphone/relay/actions/runs/52544881639)
+  [uploaded the full app](https://us.posthog.com/project/771702/events/fc92efbb-895c-4c81-ac98-b109006c8538/2026-12-29T14%3A49%3A49.097Z?event=layerfleet_backend_operation)
+  in 13.1 s and took 271 s overall. The [second](https://github.com/relayphone/relay/actions/runs/52545848091)
+  [sent 2,121,621 of 50,947,023 bytes](https://us.posthog.com/project/771702/events/f23e3ea3-ee6e-4f8e-bdd5-5732ab6a9dd1/2026-12-29T14%3A54%3A33.582Z?event=layerfleet_backend_operation)
+  in 6.8 s, restored in 8.9 s and refreshed in 47.9 s. It qualified at 229 s.
+  The [third](https://github.com/relayphone/relay/actions/runs/52546609375)
+  [sent 2,121,623 bytes](https://us.posthog.com/project/771702/events/655cbeb4-995c-4369-ac03-120524ea14ea/2026-12-29T14%3A58%3A53.926Z?event=layerfleet_backend_operation)
+  in 8.1 s. Restore took 11.9 s and refresh took 54.4 s. The complete
+  gate took 245 s, resetting the streak. [Fleet #362](https://github.com/layercompute/layerfleet/pull/362)
+  overlaps test archive extraction and records each transfer path. Fleet
+  owns live handoff timing and verification of incremental uploads across
+  a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
 
