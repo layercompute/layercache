@@ -86,7 +86,8 @@ def verify(run, z):
             "product miss or fallback")
     src, app = b["sourceIdentity"], p["app"]
     require(all(re.fullmatch("[0-9a-f]{40}", source[key]) for key in ("sourceSha", "builtSnapshot")) and
-            run["display_title"] == "Native iOS OTA " + source["sourceSha"] and
+            run["display_title"] in ("Native iOS OTA " + source["sourceSha"],
+                                     "Native iOS replay " + source["sourceSha"]) and
             src["revision"] == src["authoredCommit"] == source["sourceSha"] and
             src["checkoutCommit"] == source["builtSnapshot"] == b["commit"], "source mismatch")
     require(b["state"] == "succeeded" and b["sdk"] == "iphonesimulator" and

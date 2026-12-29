@@ -4,7 +4,10 @@
 
 Run `python3 qa/xcode/relay_products.py` with GitHub CLI read access to
 Relay Actions. It reads the ten newest main dispatches of the native iOS
-gate, newest first. It never dispatches builds or changes release settings.
+gate, newest first. It accepts both `Native iOS OTA <sha>` and the read-only
+`Native iOS replay <sha>` for the exact tested source. Both require fresh
+test evidence and include reporting time. Counting a replay here cannot
+grant release acceptance. The report never dispatches builds or changes release settings.
 Exit status zero means all ten qualified. A pending, unsuccessful or
 unverifiable gate stops the count. If an artifact request fails, the
 report keeps the newer results it already verified. A retry can count
