@@ -156,6 +156,23 @@ test("misses, omissions, reduced work, incompatible runners and stale toolchains
   assert.deepEqual(fallow.gaps, { miss: 1, enforced: 1, unavailable: 1, incompatibleRunner: 1, incompleteSteps: 3 });
 });
 
+test("count unit-audio only on the current eight-vCPU runner", async () => {
+  const samples = batch(2);
+  for (const { job, row } of samples) {
+    job.name = row.check = "unit-audio";
+    job.steps = [
+      step("Check native resource gates and audio verification"),
+      step("Verify upstream celld and build completed-request retirement repair"),
+      step("Build the Worker bundle used by the release image"),
+      step("Prove the Worker on celld with real room audio"),
+    ];
+  }
+  samples[1].job.labels = ["celesto-xl"];
+  const audio = (await report(samples)).jobs["unit-audio"];
+  assert.deepEqual(audio.evidence.map(e => e.job), [samples[1].job.id]);
+  assert.deepEqual(audio.gaps, { incompatibleRunner: 1 });
+});
+
 test("classify first-attempt misses per signed job without changing qualification", async () => {
   const reasons = [
     "no pull request Check passed on the same base and files",
@@ -178,7 +195,8 @@ test("classify first-attempt misses per signed job without changing qualificatio
   const { jobs } = await report([...batch(10), ...misses]);
   assert.deepEqual(jobs.fallow.missReasons, {
     noMatchedBaseTree: 2, changedWorkflow: 1, jobNotRunOrPassed: 2,
-    missingReceipt: 1, registryNetwork: 4, policyWitness: 3,
+    missingReceipt: 1, registryResponse: 1, githubMetadata: 1, githubIdentity: 1,
+    lookupFailure: 1, policyWitness: 3,
   });
   assert.deepEqual(jobs.fallow.gaps, { miss: reasons.length });
   assert.equal(jobs.fallow.meetsObservationTarget, true);

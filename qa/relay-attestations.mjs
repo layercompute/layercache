@@ -7,7 +7,7 @@ const exec = promisify(execFile);
 const repo = "relayphone/relay";
 const migration = "2026-12-28T09:41:46Z";
 const inputs = [".github/actions", ".node-version", "package.json", "pnpm-lock.yaml"];
-// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at 693d757229.
+// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at bce35536a7.
 const checks = {
   unit: ["celesto-xl", {
     "Verify production admission through both real CLI entrypoints": 1,
@@ -15,7 +15,7 @@ const checks = {
     "Run unit integration and rollback proofs": 1,
     "Preserve the WhatsApp worker isolation receipt": 1,
   }],
-  "unit-audio": ["celesto-large", {
+  "unit-audio": ["celesto-xl", {
     "Check native resource gates and audio verification": 1,
     "Verify upstream celld and build completed-request retirement repair": 1,
     "Build the Worker bundle used by the release image": 1,
@@ -112,9 +112,10 @@ const missCategories = {
     Object.keys(required).some(step => reason === `the pull request did not pass "${step}"`),
   // Resolve also returns 404 for ineligible or unavailable evidence.
   missingReceipt: reason => reason === "LayerCache answered 404" || reason === "no receipt",
-  registryNetwork: reason => /^(?:LayerCache|GitHub's identity service) answered (?:\d{3}|too much)$/.test(reason) ||
-    /^GitHub Actions metadata returned \d{3}$/.test(reason) ||
-    /^the lookup failed \((?:AbortError|TimeoutError|TypeError|SyntaxError|Error)\)$/.test(reason),
+  registryResponse: reason => /^LayerCache answered (?:\d{3}|too much)$/.test(reason),
+  githubIdentity: reason => /^GitHub's identity service answered (?:\d{3}|too much)$/.test(reason),
+  githubMetadata: reason => /^GitHub Actions metadata returned \d{3}$/.test(reason),
+  lookupFailure: reason => /^the lookup failed \((?:AbortError|TimeoutError|TypeError|SyntaxError|Error)\)$/.test(reason),
   policyWitness: reason => [
     "main's tree lacks a workflow or toolchain file",
     "the pull request Check does not name the merge it tested",
