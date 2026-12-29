@@ -1914,6 +1914,18 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## Delivered baseline
 
+- [x] **Reuse Go compilation across Team Cache image rebuilds.** December 28,
+  LayerCache image owner. On an isolated BuildKit 0.35.1 builder, the
+  [Go 1.26.11 cache mount](https://github.com/layercompute/layercache/blob/05c371d494c99a79207fc488c1d321f4e5861439/Dockerfile#L9-L11)
+  reduced the linux/amd64 compile record from 453.5 to 48.5 MB. `buildctl du`
+  measured one reusable cache growing from 405.1 to 405.6 MB. Cold compilation
+  took 46.7 s against 42.1 s on [main](https://github.com/layercompute/layercache/commit/080285975d28da22b7a03a285e0fd763541e570e).
+  An identical build hit the layer, a text-only input forced a 2.8 s compile,
+  and a Go source edit took 1.8 s against 40.3 s. Both source versions matched
+  their respective baseline binaries, CLI output and image digests. Cross-building
+  linux/arm64 produced a static AArch64 binary and a separate 395.4 MB cache.
+  Local build qualification only. Existing builder records remain untouched.
+
 - [x] **Point install instructions at immutable beta.13.**
   Owner: LayerCache release documentation. November 18 user outcome: install
   beta.13 through the documented CLI and Actions examples, pinned to protected
