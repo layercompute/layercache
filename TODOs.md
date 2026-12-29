@@ -176,6 +176,63 @@ records the proposal; implementation and actual-device savings remain open.
   app refresh. Uploading the refreshed app took 38.7 s. This was the
   first qualifying hit since the miss. LayerCache QA owns the
   [streak check](qa/xcode/README.md#relay-simulator-products).
+  [Relay #5398](https://github.com/relayphone/relay/commit/77d13c135590f53ae114cb25c230849e638552e3)
+  [passed on main](https://github.com/relayphone/relay/actions/runs/52527612422).
+  In a [replay of 29 first-parent changes](https://github.com/relayphone/relay/compare/f73f510fdfd28f8515c82ff5770777aab69a05cf...d6ed556612ee2005bbb27abf0bda9d1352a83534),
+  both source keys stayed stable on 25 changes, up from 15. Worker setup,
+  toolchain and archive verification still determine actual hits.
+  [Fleet #361](https://github.com/layercompute/layerfleet/commit/ceb8fd17a21d76630b210a8e0276a4a968bfa945)
+  [deployed](https://github.com/layercompute/layerfleet/actions/runs/52532272796)
+  support for sending only changed bytes after refreshing the app. A synthetic
+  81,909,538-byte ZIP needed 10,560,017 bytes and seven copy ranges.
+  The reconstructed SHA-256 matched.
+  The [seed on 77d13c1](https://github.com/relayphone/relay/actions/runs/52535101838)
+  verified worker `49981ad2` on the owned Mac. Artifact 18149924264
+  retained 137 fresh passes, matching JS digests and the xcresult.
+  Both products missed, resetting the streak to zero. The [worker](https://us.posthog.com/project/771702/events/b5d40715-2860-4977-922a-5d336611bf9e/2026-12-29T14%3A07%3A04.077Z?event=layerfleet_backend_operation)
+  uploaded the full 51,203,784-byte app in 9.9 s. The gate took 940 s.
+  [Relay #5415](https://github.com/relayphone/relay/commit/1853724d224393029c533c0eacfab3928ccb9f03)
+  enabled read-only replays of the current accepted OTA. On 77d13c1,
+  all three replays skipped release writes and reused both products.
+  Artifacts 18154962471, 18154697887 and 18154288808 verified matching
+  JS and XCTest digests, distinct app ZIPs, leases and xcresults, and
+  137 fresh passes each. The [first replay](https://github.com/relayphone/relay/actions/runs/52544881639)
+  [uploaded the full app](https://us.posthog.com/project/771702/events/fc92efbb-895c-4c81-ac98-b109006c8538/2026-12-29T14%3A49%3A49.097Z?event=layerfleet_backend_operation)
+  in 13.1 s and took 271 s overall. The [second](https://github.com/relayphone/relay/actions/runs/52545848091)
+  [sent 2,121,621 of 50,947,023 bytes](https://us.posthog.com/project/771702/events/f23e3ea3-ee6e-4f8e-bdd5-5732ab6a9dd1/2026-12-29T14%3A54%3A33.582Z?event=layerfleet_backend_operation)
+  in 6.8 s, restored in 8.9 s and refreshed in 47.9 s. It qualified at 229 s.
+  The [third](https://github.com/relayphone/relay/actions/runs/52546609375)
+  [sent 2,121,623 bytes](https://us.posthog.com/project/771702/events/655cbeb4-995c-4369-ac03-120524ea14ea/2026-12-29T14%3A58%3A53.926Z?event=layerfleet_backend_operation)
+  in 8.1 s. Restore took 11.9 s and refresh took 54.4 s. The complete
+  gate took 245 s, resetting the streak.
+  [Fleet #362](https://github.com/layercompute/layerfleet/commit/be5e22d8f5156ae08313df260673c502f95b2e57)
+  [deployed](https://github.com/layercompute/layerfleet/actions/runs/52552163822)
+  parallel extraction and separate SSD and R2 timings. The
+  [fourth replay](https://github.com/relayphone/relay/actions/runs/52556246269)
+  verified worker `0010268b` and 137 fresh passes in artifact 18161181667.
+  The [worker](https://us.posthog.com/project/771702/events/ec009816-3d7b-4476-9393-4a10870fef52/2026-12-29T16%3A09%3A30.844Z?event=layerfleet_backend_operation)
+  downloaded the pair in 7.8 s and reused XCTest. JS preparation timed
+  out at 120 s, triggering 994 s of app compilation. Both test inputs
+  missed locally. The app lookup took 3.0 s, R2 transfer took 6.5 s
+  and extraction took 11.8 s. The gate took 1,471 s.
+  [Relay #5433](https://github.com/relayphone/relay/commit/266dd5335ed61b7e00a1a52f7f9d5acfe3b67e7c)
+  recovered the third replay's pair on the [next live gate](https://github.com/relayphone/relay/actions/runs/52565364375).
+  The [worker](https://us.posthog.com/project/771702/events/86d75bc7-c1f3-4e0a-8b4c-187c752ef637/2026-12-29T16%3A38%3A19.631Z?event=layerfleet_backend_operation)
+  sent 2,121,628 of 50,947,030 app bytes. The gate took 224 s.
+  The next four gates took
+  [216 s](https://github.com/relayphone/relay/actions/runs/52566146900),
+  [210 s](https://github.com/relayphone/relay/actions/runs/52566968814),
+  [199 s](https://github.com/relayphone/relay/actions/runs/52567679230)
+  and [198 s](https://github.com/relayphone/relay/actions/runs/52568435971).
+  All five restored in under 14 s,
+  refreshed in under 44 s and passed 137 fresh tests on distinct leases.
+  The [sixth run](https://github.com/relayphone/relay/actions/runs/52569143463)
+  restored in 9.6 s and refreshed in 41.1 s. Artifact 18165841782
+  verified 137 passes, but the OTA advanced during testing and the
+  reporter rejected the old source. The 242 s gate reset the streak
+  to zero. Verify [pinned benchmarks](https://github.com/relayphone/relay/pull/5451)
+  with the same timing, source, digest and fresh xcresult requirements.
+  Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
 
