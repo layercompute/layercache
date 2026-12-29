@@ -1,0 +1,281 @@
+// Read only Relay's main Check aggregates. The planner verifies the DSSE receipt.
+import { execFile } from "node:child_process";
+import { parseArgs, promisify } from "node:util";
+import { pathToFileURL } from "node:url";
+
+const exec = promisify(execFile);
+const repo = "relayphone/relay";
+const migration = "2026-12-28T09:41:46Z";
+const inputs = [".github/actions", ".node-version", "package.json", "pnpm-lock.yaml"];
+// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at 693d757229.
+const checks = {
+  unit: ["celesto-xl", {
+    "Verify production admission through both real CLI entrypoints": 1,
+    "Verify Linux local-auth lock recovery and owned shutdown": 1,
+    "Run unit integration and rollback proofs": 1,
+    "Preserve the WhatsApp worker isolation receipt": 1,
+  }],
+  "unit-audio": ["celesto-large", {
+    "Check native resource gates and audio verification": 1,
+    "Verify upstream celld and build completed-request retirement repair": 1,
+    "Build the Worker bundle used by the release image": 1,
+    "Prove the Worker on celld with real room audio": 1,
+  }],
+  tooling: ["celesto-memory", {
+    "Check release runtime contracts": 1,
+    "Check native release tooling without signing credentials": 1,
+  }],
+  fallow: ["celesto-large", {
+    "Run fallow-rs/fallow@v3": 3,
+    "Enforce test-import coverage gaps": 1,
+  }],
+  desktop: ["celesto-memory", {
+    "Run xvfb-run -a pnpm --filter @phone-app/desktop test:e2e": 1,
+  }],
+};
+
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const sha = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+const own = r => r?.full_name === repo && r.id === 1367664458;
+const utc = ms => new Date(ms).toISOString().slice(0, 19) + "Z";
+const stamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+  utc(Date.parse(value)) === value;
+
+function requireEvidence(ok) {
+  if (!ok) throw new Error("Missing or ambiguous evidence");
+}
+
+async function github(path) {
+  const { stdout } = await exec("gh", ["api", "--hostname", "github.com", "--method", "GET",
+    "--allow-escape-sequences", `repos/${repo}/${path}`], {
+    timeout: 20000, maxBuffer: path.endsWith("/logs") ? 1024 ** 2 : 4 * 1024 ** 2,
+  });
+  return path.endsWith("/logs") ? stdout : JSON.parse(stdout);
+}
+
+async function toolchain(dir, commit) {
+  requireEvidence(sha(commit));
+  const { stdout } = await exec("git", ["-C", dir, "ls-tree", "--full-tree", commit, "--", ...inputs], {
+    timeout: 5000, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
+  });
+  const entries = stdout.trimEnd().split("\n");
+  requireEvidence(entries.length === inputs.length && inputs.every((path, i) =>
+    entries[i].startsWith(i ? "100644 blob " : "040000 tree ") && entries[i].endsWith("\t" + path)));
+  return entries;
+}
+
+export function decisions(log) {
+  const rows = new Map();
+  let gate = false, output = false, seen = false;
+  for (const line of log.split(/\r?\n/)) {
+    const message = line.match(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z (.*)$/)?.[1];
+    if (!message) continue;
+    if (message.startsWith("##[group]")) {
+      gate = message === "##[group]Run node scripts/ci/check-scope.mjs --gate";
+      if (gate) requireEvidence(!seen);
+      seen ||= gate;
+      output = false;
+    }
+    if (gate && message === "##[endgroup]") output = true;
+    if (!output || !message.startsWith("check_attestation ")) continue;
+    const raw = message.slice("check_attestation ".length);
+    const row = JSON.parse(raw);
+    // Relay emits compact JSON. Reject repeated members as well as duplicate decisions.
+    requireEvidence(JSON.stringify(row) === raw && typeof row.check === "string" && Object.hasOwn(checks, row.check) &&
+      !rows.has(row.check) && typeof row.proven === "boolean");
+    rows.set(row.check, row);
+  }
+  requireEvidence(seen);
+  return rows;
+}
+
+function complete(job, run, attempt) {
+  return positive(job.id) && job.run_id === run.id && job.run_attempt === attempt &&
+    job.head_sha === run.head_sha && job.head_branch === "main" && job.workflow_name === "Check" &&
+    job.status === "completed";
+}
+
+function stepsPassed(job, required) {
+  return Object.entries(required).every(([name, count]) => {
+    const matches = job.steps.filter(step => step.name === name);
+    return matches.length === count && matches.every(s => s.status === "completed" && s.conclusion === "success");
+  });
+}
+
+async function inspect(run, attempt, api, changedInputs) {
+  const { total_count, jobs } = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`);
+  requireEvidence(total_count === jobs.length && jobs.length <= 100);
+  const gates = jobs.filter(j => j.name === "check");
+  requireEvidence(gates.length === 1 && complete(gates[0], run, attempt));
+  const gate = gates[0];
+  const gateSteps = gate.steps.filter(s => s.name === "Require every selected Check job");
+  requireEvidence(gateSteps.length === 1 && gateSteps[0].status === "completed" &&
+    ["success", "failure"].includes(gateSteps[0].conclusion));
+  const rows = decisions(await api(`actions/jobs/${gate.id}/logs`));
+  const result = {};
+  for (const [name, [label, required]] of Object.entries(checks)) {
+    const row = rows.get(name);
+    const matching = jobs.filter(j => j.name === name);
+    const job = matching[0];
+    if (!row) {
+      result[name] = matching.length === 1 && job.conclusion === "skipped" ? "skipped" : "missing";
+      continue;
+    }
+    if (!row.proven) {
+      result[name] = "miss";
+      continue;
+    }
+    if (row.mode !== "observe" || row.left_out !== false) {
+      result[name] = row.mode === "enforce" && row.left_out === true ? "enforced" : "invalid";
+      continue;
+    }
+    if (Object.keys(row).length !== 9 || !positive(row.run) || row.run >= run.id || typeof row.key !== "string" ||
+        !/^[a-f0-9]{64}$/.test(row.key) || row.reason !== "a signed receipt covers the same files") {
+      result[name] = "invalid";
+    } else if (row.main === "failure") {
+      result[name] = "disagreement";
+    } else if (row.main !== "success") {
+      result[name] = ["skipped", "cancelled", "missing"].includes(row.main) ? "unavailable" : "invalid";
+    } else if (attempt > 1 && !matching.length) {
+      // Partial reruns can repeat an earlier result without allocating a job.
+      result[name] = "inherited";
+    } else if (row.outcome !== "ran, main agreed" || matching.length !== 1 ||
+        !complete(job, run, attempt) || job.conclusion !== "success") {
+      result[name] = "invalid";
+    } else if (!stepsPassed(job, required)) {
+      result[name] = "incompleteSteps";
+    } else if (job.labels?.length !== 1 || job.labels[0] !== label) {
+      result[name] = "incompatibleRunner";
+    } else {
+      result[name] = { pr: row.run, key: row.key, job: job.id };
+    }
+  }
+  const signed = Object.values(result).filter(v => typeof v === "object");
+  requireEvidence(new Set(signed.map(v => v.pr)).size <= 1 &&
+    new Set(signed.map(v => v.key)).size === signed.length);
+  return { run: run.id, attempt, gate: gate.id, head: run.head_sha, result,
+    changed: signed.length ? await changedInputs(run.head_sha) : [] };
+}
+
+export async function collect({ relay, until = utc(Date.now()),
+    since = utc(Math.max(Date.parse(migration), Date.parse(until) - 8 * 3600000)) },
+    request = github, files = toolchain) {
+  requireEvidence(stamp(since) && stamp(until) && since >= migration && since <= until);
+  let calls = 0;
+  async function api(path) {
+    requireEvidence(calls < 98);
+    calls++;
+    return request(path);
+  }
+  const main = (await api("git/ref/heads/main")).object.sha;
+  const current = await files(relay, main);
+  const { total_count: total, workflow_runs: runs } = await api(
+    "actions/workflows/check.yml/runs?event=push&branch=main&per_page=100&created=" +
+    encodeURIComponent(since + ".." + until));
+  requireEvidence(Number.isSafeInteger(total) && total >= 0 && runs.length === Math.min(100, total) &&
+    new Set(runs.map(r => r.id)).size === runs.length);
+  const pending = [], cancelled = [], omitted = [], attempts = [];
+  for (const run of runs) {
+    requireEvidence(positive(run.id) && positive(run.run_attempt) && sha(run.head_sha) &&
+      run.name === "Check" && run.path === ".github/workflows/check.yml" && run.event === "push" &&
+      run.head_branch === "main" && own(run.repository) && own(run.head_repository) &&
+      stamp(run.created_at) && run.created_at >= since && run.created_at <= until);
+    if (run.status !== "completed") pending.push(run.id);
+    else if (run.conclusion === "cancelled") cancelled.push(run.id);
+    else if (!["success", "failure"].includes(run.conclusion)) omitted.push(run.id);
+    // A rerun can obscure the original comparison even if the rerun was cancelled.
+    const last = run.status === "completed" && ["success", "failure"].includes(run.conclusion)
+      ? run.run_attempt : run.run_attempt - 1;
+    if (attempts.length + last > 48) {
+      omitted.push(run.id);
+      continue;
+    }
+    for (let attempt = 1; attempt <= last; attempt++) attempts.push({ run, attempt });
+  }
+  const observations = [];
+  async function changedInputs(head) {
+    const observed = await files(relay, head);
+    return inputs.filter((_, i) => observed[i] !== current[i]);
+  }
+  async function worker() {
+    while (attempts.length) {
+      const { run, attempt } = attempts.shift();
+      try {
+        observations.push(await inspect(run, attempt, api, changedInputs));
+      } catch {
+        omitted.push(run.id);
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  observations.sort((a, b) => a.run - b.run || a.attempt - b.attempt);
+  return { since, until, main, total, calls, pending, cancelled: cancelled.length, omitted: [...new Set(omitted)].sort(),
+    truncated: total > runs.length, observations };
+}
+
+// A failed comparison survives a successful retry. An inherited plan cannot add
+// a second pass, and an unavailable first attempt cannot be reconstructed.
+export function summarize({ observations, ...window }) {
+  const runs = Map.groupBy(observations, o => o.run);
+  const jobs = {};
+  const completeWindow = !window.truncated && !window.omitted.length && !window.pending.length;
+  for (const name of Object.keys(checks)) {
+    const evidence = [], disagreements = [], gaps = {};
+    const keys = new Set(), prs = new Set(), heads = new Set(), ids = new Set();
+    function gap(reason) {
+      gaps[reason] = (gaps[reason] ?? 0) + 1;
+    }
+    for (const [run, attempts] of runs) {
+      const conflict = attempts.find(o => o.result[name] === "disagreement");
+      if (conflict) {
+        disagreements.push({ run, gate: conflict.gate });
+        continue;
+      }
+      if (attempts.some(o => o.result[name] === "invalid")) {
+        gap("invalid");
+        continue;
+      }
+      const first = attempts.find(o => o.attempt === 1);
+      if (!first) {
+        gap("missingFirstAttempt");
+        continue;
+      }
+      const row = first.result[name];
+      if (typeof row === "string") {
+        gap(row);
+        continue;
+      }
+      if (keys.has(row.key) || prs.has(row.pr) || heads.has(first.head) || ids.has(row.job)) {
+        gap("duplicate");
+        continue;
+      }
+      keys.add(row.key);
+      prs.add(row.pr);
+      heads.add(first.head);
+      ids.add(row.job);
+      evidence.push({ run, gate: first.gate, pr: row.pr, job: row.job, changed: first.changed });
+    }
+    const current = evidence.filter(e => !e.changed.length).length;
+    jobs[name] = {
+      current, previousToolchain: evidence.length - current, disagreements, gaps, evidence,
+      meetsObservationTarget: completeWindow && !gaps.invalid && !gaps.missing &&
+        !disagreements.length && current >= 10,
+    };
+  }
+  return { ...window, inspectedRuns: runs.size, jobs };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const { values } = parseArgs({ options: {
+      relay: { type: "string" }, since: { type: "string" }, until: { type: "string" },
+    } });
+    requireEvidence(values.relay);
+    console.log(JSON.stringify(summarize(await collect(values)), null, 2));
+  } catch {
+    // Never echo GitHub responses, commands or raw log lines, even on failure.
+    console.error("Observation unavailable. Check gh access, Relay history and UTC bounds. " +
+      "Usage: node qa/relay-attestations.mjs --relay PATH [--since UTC] [--until UTC]");
+    process.exitCode = 1;
+  }
+}

@@ -11,6 +11,54 @@ cloud portal for one project. The planner controls observation and reuse
 separately. The registry uses a dedicated namespace in a bounded instance
 of the [artifact store](../../internal/artifact/store.go).
 
+## Count live Relay agreements
+
+Use Node 22+, an authenticated GitHub CLI with Relay Actions and contents
+read access, and a Relay checkout containing the relevant main commits.
+The [report](../../qa/relay-attestations.mjs) reads Git objects without
+fetching or checking out files. It prints JSON and never changes reuse.
+
+```sh
+node qa/relay-attestations.mjs --relay "$RELAY_CHECKOUT"
+node --test qa/relay-attestations.test.mjs
+```
+
+The default window covers the last eight hours. Use inclusive UTC bounds
+such as `--since 2026-12-29T05:30:00Z --until 2026-12-29T06:00:00Z` to
+inspect a specific interval after the [Celesto migration](https://github.com/relayphone/relay/commit/52131d4d67d82922cc318d9a1e2233a7450672c6).
+Each invocation reads at most 100 pushes and 48 attempts, makes at most
+98 GitHub API calls and reads only aggregate job logs, capped at 1 MiB
+each. Narrow the interval on truncation or omissions. Recheck pending
+runs. Cancelled attempts supply no fresh evidence.
+
+The [Relay planner](https://github.com/relayphone/relay/blob/693d7572290b1a61178dbc029f6bf4d47de5ab0d/scripts/ci/check-attestation.mjs)
+verifies signatures and exact inputs at planning time. The report trusts
+that verdict. It cannot verify a signature from a log. It matches each
+observed pass to a first-attempt main job, runner label and required steps.
+Repeated receipt keys, PR runs, main heads and job IDs count once per job.
+A signed disagreement on any inspected attempt blocks that job, including
+when another job failed or a retry passed. Review `gaps` and `omitted`
+before interpreting zero observed disagreements.
+
+`current` requires unchanged toolchain files against the reported main SHA.
+`previousToolchain` lists older agreements separately with the changed inputs.
+`meetsObservationTarget` requires ten current agreements per job, zero
+disagreements and complete evidence in the requested interval. Follow
+[Relay's rollout policy](https://github.com/relayphone/relay/blob/693d7572290b1a61178dbc029f6bf4d47de5ab0d/docs/ci-performance.md#rollout-and-rollback)
+and verify the live PR identity and mismatch control separately.
+
+On December 29 at 21:00 UTC, the [first](https://github.com/relayphone/relay/actions/runs/52363381800/job/161966019867),
+[second](https://github.com/relayphone/relay/actions/runs/52444696003/job/162241576323),
+[third](https://github.com/relayphone/relay/actions/runs/52460068107/job/162291180684)
+and [fourth](https://github.com/relayphone/relay/actions/runs/52469637080/job/162324596430)
+matching main runs since migration gave four agreements each for tooling
+and Fallow, two each for unit and unit-audio, and one for desktop. The
+first audio job was skipped. All four runs predated changes to
+`.github/actions` and `package.json` on [main](https://github.com/relayphone/relay/commit/693d7572290b1a61178dbc029f6bf4d47de5ab0d).
+No job had a current agreement. Across 271 pushes, 165 were cancelled,
+two were pending and three retries lacked a first-attempt aggregate.
+The other 101 first attempts showed no signed disagreement.
+
 ## Verify a fresh synthetic example
 
 From a LayerCache checkout, run the Go test with an empty private output
