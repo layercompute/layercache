@@ -91,28 +91,12 @@ records the proposal; implementation and actual-device savings remain open.
   run every test and retain fresh proof. Qualify ten consecutive remote
   hits with restore under 30 s, native preparation under 60 s and the
   complete gate under four minutes. Count failures and fallbacks.
-  The [seed](https://github.com/relayphone/relay/actions/runs/52357674760)
-  passed 115 tests in 21m 40s and qualified only XCTest. With
-  [single-runner admission](https://github.com/relayphone/relay/commit/6b1d5caf04a05717a2c76a4907da3705b07f72c3),
-  the [retry](https://github.com/relayphone/relay/actions/runs/52368191284)
-  reached compilation in 83 s but lost the owned Mac before testing.
-  The [control](https://github.com/relayphone/relay/actions/runs/52380315670)
-  reused XCTest, ran Xcode once and passed all 115 tests in 16m 32s.
-  App qualification rejected the Expo configuration. With
-  [Relay’s CI setting](https://github.com/relayphone/relay/commit/ee3e403b4dda1db82f55b0461b4f5f712dbec43f)
-  the [next seed](https://github.com/relayphone/relay/actions/runs/52398099373)
-  matched Expo configuration and runtime fingerprints. Both products missed.
-  All 115 tests passed in a 26m 58s gate with the original xcresult and
-  matching JS digests. Source download and import took 121 s. Independent
-  JS preparation timed out at 120 s during compilation, so only XCTest
-  qualified. The [incremental run](https://github.com/relayphone/relay/actions/runs/52408743977)
+  The [first seed](https://github.com/relayphone/relay/actions/runs/52357674760)
+  qualified only XCTest. The [incremental run](https://github.com/relayphone/relay/actions/runs/52408743977)
   used [Relay’s pinned CLI](https://github.com/relayphone/relay/commit/f2ce00bc8cff85282085da0bd8c51c12b56cf158)
   and [Fleet’s cold preparation window](https://github.com/layercompute/layerfleet/pull/353).
   The Mac downloaded 2.09 MB in 6.4 s and imported it in 0.74 s.
-  JS finished in 50.5 s. Both products missed and setup took 322 s.
-  All 115 tests passed in a 16m 01s gate. Proof artifact 18099435026
-  retained the xcresult and matching JS digests. Hermes embedded distinct
-  input paths, so the app could not qualify.
+  Hermes embedded distinct input paths, so the app could not qualify.
   With [stable Hermes inputs](https://github.com/relayphone/relay/commit/d77dd9fc759b0c51fd6ae78cf83be24e0320580e)
   and [scoped Pods setup](https://github.com/relayphone/relay/commit/380709c0d935eb0bc5a0a9bdcccb83d77b8f98be),
   the [December 29 seed](https://github.com/relayphone/relay/actions/runs/52419163291)
@@ -120,6 +104,15 @@ records the proposal; implementation and actual-device savings remain open.
   bundles. Artifact 18100764685 verified the xcresult, JS digests and 137
   fresh passes including the original 115. PostHog recorded two misses
   and two Xcode invocations. Another lease overlapped the 11m 43s gate.
+  Two runs on the same source reused both products with no Xcode builds.
+  The [first](https://github.com/relayphone/relay/actions/runs/52421079813)
+  took 5m 26s with another lease present and a 110.9 s device download.
+  The [isolated run](https://github.com/relayphone/relay/actions/runs/52421903719)
+  took 4m 05s. PostHog measured 16.3 s for product downloads and 18.3 s
+  for LFS verification. Both retained the same 137 fresh test passes,
+  JS digests and xcresult evidence in artifacts 18102856805 and 18104060591.
+  Neither met the four-minute target. Keep reuse opt-in until ten consecutive
+  qualifying runs demonstrate the gain across JS changes.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
