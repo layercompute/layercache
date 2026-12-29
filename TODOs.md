@@ -130,8 +130,36 @@ records the proposal; implementation and actual-device savings remain open.
   hit remotely in 8.7 s. JS preparation took 54.1 s and overlapped the
   55.4 s app refresh. Upload took 9.1 s. Artifacts 18120203451 and
   18122560996 confirm the same XCTest archive, different JS digests
-  and 137 fresh passes each. Keep reuse opt-in. This is one qualifying
-  run after a miss on time. Repeat across JS changes and varied Mac load.
+  and 137 fresh passes each.
+  With [Relay #5349](https://github.com/relayphone/relay/commit/8fcb265a14d70c15b48f5111292297ab83635363),
+  the [seed](https://github.com/relayphone/relay/actions/runs/52471775382)
+  and [replay](https://github.com/relayphone/relay/actions/runs/52473800258)
+  retained 137 fresh passes each in artifacts 18124527694 and 18123998268.
+  The [worker](https://us.posthog.com/project/771702/events/4f6e4346-06a2-4399-aa80-321f541d5eaa/2026-12-29T07%3A35%3A51.586Z?event=layerfleet_backend_operation)
+  restored both products in 7.9 s. The gate took 222 s, but the 63.2 s
+  refresh included 61.3 s of JS preparation and reset the streak.
+  [Relay #5357](https://github.com/relayphone/relay/commit/a1a452b6f24913b813a4cc24d0293310a4c3d037)
+  now generates the asset manifest from the same Metro graph as the JS bundle.
+  The owned Mac lost network access during setup on the [first attempt](https://github.com/relayphone/relay/actions/runs/52490760467)
+  at [dbdcda0](https://github.com/relayphone/relay/commit/dbdcda056bec33b0c314fa3ec4eec0897ecb6b42).
+  Fleet released the lease before tests ran. The [retry](https://github.com/relayphone/relay/actions/runs/52494482089)
+  qualified both products on Xcode 27.3 (27C47) in 23m 34s. The
+  [worker](https://us.posthog.com/project/771702/events/6090c2b8-8cea-4795-b9f8-3fc8eed65694/2026-12-29T10%3A09%3A10.104Z?event=layerfleet_backend_operation)
+  compiled both products on battery with a metered connection. A second
+  lease overlapped part of the build. Artifact 18134992656 retained
+  all 137 passes, matching JS digests and the xcresult.
+  The [warm replay](https://github.com/relayphone/relay/actions/runs/52498420330)
+  matched the same test archive and JS digest with 137 fresh passes
+  and a distinct xcresult in artifact 18135692281. The [worker](https://us.posthog.com/project/771702/events/cba14e08-8375-45dd-bdc6-54d90555fad8/2026-12-29T10%3A17%3A07.598Z?event=layerfleet_backend_operation)
+  restored both products in 14.2 s and skipped native compilation.
+  The gate took 439 s on the metered connection. Setup included 56 s
+  for an up-to-date pnpm install. Refresh took 74.7 s including 73.2 s
+  preparing JS. Retaining the identical XCTest archive added 30.7 s
+  after refresh, followed by 82.4 s uploading the app.
+  Keep reuse opt-in until ten consecutive gates meet all three timing
+  targets with fresh tests. [Fleet #360](https://github.com/layercompute/layerfleet/pull/360)
+  proposes a checksum-verified R2 copy per run. Verify that it removes
+  the duplicate test upload and measure the remaining app upload cost.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
