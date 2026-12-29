@@ -40,6 +40,12 @@ A missing main result or signed disagreement on any attempt blocks that job, inc
 when another job failed or a retry passed. Review `gaps` and `omitted`
 before interpreting zero observed disagreements.
 
+`missReasons` separates GitHub metadata and identity failures from LayerCache
+responses. A lookup exception alone cannot identify the failing service.
+After [Relay changed its audio runner](https://github.com/relayphone/relay/commit/bce35536a7543efa413670a7571e1eae777407c4),
+the report and portal require `celesto-xl` for unit-audio. Earlier passes on
+`celesto-large` now count as `incompatibleRunner` for that job.
+
 `current` requires unchanged toolchain files against the reported main SHA.
 `previousToolchain` lists older agreements separately with the changed inputs.
 `meetsObservationTarget` requires ten current agreements per job, zero
