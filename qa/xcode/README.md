@@ -6,8 +6,12 @@ Run `python3 qa/xcode/relay_products.py` with GitHub CLI read access to
 Relay Actions. It reads the ten newest main dispatches of the native iOS
 gate, newest first. It never dispatches builds or changes release settings.
 Exit status zero means all ten qualified. A pending, unsuccessful or
-unverifiable gate stops the count. A retry can count once and stops the
-scan at the earlier attempt.
+unverifiable gate stops the count. If an artifact request fails, the
+report keeps the newer results it already verified. A retry can count
+once and stops the scan at the earlier attempt. For retries the report
+measures from the earlier of the matching GitHub attempt's creation and
+start times through completion, including queueing and reporting.
+Missing attempt timing stops the count.
 
 Each gate must restore the Release app and XCTest products in under 30 s,
 finish both JS preparation and app refresh in under 60 s each, and complete

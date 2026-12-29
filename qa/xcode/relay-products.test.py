@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 import plistlib
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -78,8 +79,34 @@ class RelayProducts(unittest.TestCase):
         for override in [dict(conclusion="failure"), dict(conclusion="cancelled"),
                          dict(head_branch="topic"), dict(updated_at="2026-12-29T11:04:00Z")]:
             self.assertEqual(self.count(runs[:2] + [dict(runs[2], **override)] + runs[3:]), 2)
-        runs[3]["run_attempt"] = 2
-        self.assertEqual(self.count(runs), 4)
+
+    def test_retry_uses_its_own_queue_and_reporting_window(self):
+        run = dict(gate(3), run_attempt=2, updated_at="2026-12-29T11:04:50Z")
+        attempt = dict(run, created_at="2026-12-29T11:01:30Z", run_started_at="2026-12-29T11:01:50Z")
+        with patch.object(qa, "api", return_value=json.dumps(attempt)) as api:
+            self.assertEqual(self.count([run, gate(2)]), 1)
+            api.assert_called_once_with("runs/3/attempts/2")
+        for invalid in [dict(attempt, updated_at="2026-12-29T11:05:30Z"),
+                        dict(attempt, run_started_at="2026-12-29T11:00:50Z"),
+                        dict(attempt, run_attempt=1), dict(attempt, id=1),
+                        dict(attempt, created_at=None), dict(attempt, created_at=run["created_at"])]:
+            with patch.object(qa, "api", return_value=json.dumps(invalid)):
+                self.assertEqual(self.count([run]), 0)
+
+    def test_unavailable_artifact_preserves_newer_verified_count(self):
+        def metadata(i, data):
+            item = dict(name=f"native-ios-proof-ota-{i}-1", workflow_run=dict(id=i), expired=False,
+                        id=i, size_in_bytes=len(data), digest="sha256:" + qa.sha(data))
+            return json.dumps(dict(total_count=1, artifacts=[item]))
+
+        data = evidence(gate(3))
+        for error in (subprocess.TimeoutExpired("gh", 45), subprocess.CalledProcessError(1, "gh")):
+            responses = [metadata(3, data), data, metadata(2, data), error]
+            output = io.StringIO()
+            with patch.object(subprocess, "check_output", side_effect=responses), redirect_stdout(output), \
+                    patch.object(qa, "SUITE", qa.sha(b'[["Phone","one"]]')):
+                self.assertEqual(qa.streak([gate(3), gate(2), gate(1)]), 1)
+            self.assertIn("2 evidence unavailable", output.getvalue())
 
     def test_strict_boundaries_and_retained_proof(self):
         for change in [

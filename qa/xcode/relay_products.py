@@ -29,7 +29,29 @@ def require(condition, reason):
 
 
 def api(path):
-    return subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"], timeout=45)
+    try:
+        return subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"], timeout=45)
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise StreakEnded("evidence unavailable") from exc
+
+
+def gate_seconds(run):
+    def stamp(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    created = stamp(run["created_at"])
+    if run["run_attempt"] == 1:
+        return (stamp(run["updated_at"]) - created).total_seconds()
+
+    # The runs list keeps the original dispatch time. On retries GitHub can
+    # record the start just before creating the attempt, or after queueing.
+    attempt = json.loads(api(f"runs/{run['id']}/attempts/{run['run_attempt']}"))
+    require(attempt["id"] == run["id"] and attempt["run_attempt"] == run["run_attempt"]
+            and attempt["status"] == "completed" and attempt["conclusion"] == "success",
+            "unexpected retry")
+    start = min(stamp(attempt["created_at"]), stamp(attempt["run_started_at"]))
+    require(start > created, "unverifiable retry timing")
+    return (stamp(attempt["updated_at"]) - start).total_seconds()
 
 
 def sha(data):
@@ -100,11 +122,8 @@ def verify(run, z):
         require(type(value) in (float, int) and math.isfinite(value) and value > 0, "invalid timing")
         return value
 
-    def stamp(key):
-        return datetime.fromisoformat(run[key].replace("Z", "+00:00"))
-
     times = (seconds("productDownload"), max(seconds("productJavaScript"), seconds("productRefresh")),
-             (stamp("updated_at") - stamp("created_at")).total_seconds())
+             gate_seconds(run))
     return times, (lease["lease"], p["testRunId"], root)
 
 
@@ -141,7 +160,10 @@ def streak(runs, load=load_proof):
 
 
 if __name__ == "__main__":
-    runs = json.loads(api(f"workflows/{GATE}/runs?branch=main&event=workflow_dispatch&per_page={TARGET}"))
+    try:
+        runs = json.loads(api(f"workflows/{GATE}/runs?branch=main&event=workflow_dispatch&per_page={TARGET}"))
+    except StreakEnded:
+        sys.exit("Unable to list Relay gate runs. Check GitHub CLI access and connectivity.")
     count = streak(runs["workflow_runs"])
     print(f"{count}/{TARGET} consecutive qualifying gates")
     sys.exit(0 if count == TARGET else 1)
