@@ -123,8 +123,15 @@ records the proposal; implementation and actual-device savings remain open.
   on [8f91c3c](https://github.com/relayphone/relay/commit/8f91c3ca269f6e74d2c0748b7e52c45c858d98ab)
   passed all 137 tests in 257 s with another lease present. The [worker](https://us.posthog.com/project/771702/events/d7e582c0-dbbf-4710-adeb-f60a05b48c44/2026-12-29T06%3A30%3A39.179Z?event=layerfleet_backend_operation)
   downloaded both products in 25.4 s, spent 66.5 s preparing JS and
-  37.9 s uploading the refreshed app. Keep reuse opt-in. Reduce JS
-  preparation and upload time, then repeat qualification across JS changes.
+  37.9 s uploading the refreshed app.
+  The [next JS change](https://github.com/relayphone/relay/commit/afa7b08d55aeb657a08957a2d427be9fea2c923a)
+  [passed in 203 s](https://github.com/relayphone/relay/actions/runs/52467249721)
+  including queue and reporting. On Xcode 27.3 (27C47), both products
+  hit remotely in 8.7 s. JS preparation took 54.1 s and overlapped the
+  55.4 s app refresh. Upload took 9.1 s. Artifacts 18120203451 and
+  18122560996 confirm the same XCTest archive, different JS digests
+  and 137 fresh passes each. Keep reuse opt-in. This is one qualifying
+  run after a miss on time. Repeat across JS changes and varied Mac load.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
