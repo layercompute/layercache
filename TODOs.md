@@ -214,10 +214,24 @@ records the proposal; implementation and actual-device savings remain open.
   downloaded the pair in 7.8 s and reused XCTest. JS preparation timed
   out at 120 s, triggering 994 s of app compilation. Both test inputs
   missed locally. The app lookup took 3.0 s, R2 transfer took 6.5 s
-  and extraction took 11.8 s. The gate took 1,471 s and the streak is
-  zero. [Relay #5433](https://github.com/relayphone/relay/pull/5433)
-  recovered the prior qualified pair in a read-only selection test
-  against these artifacts. Verify recovery on the next live gate.
+  and extraction took 11.8 s. The gate took 1,471 s.
+  [Relay #5433](https://github.com/relayphone/relay/commit/266dd5335ed61b7e00a1a52f7f9d5acfe3b67e7c)
+  recovered the third replay's pair on the [next live gate](https://github.com/relayphone/relay/actions/runs/52565364375).
+  The [worker](https://us.posthog.com/project/771702/events/86d75bc7-c1f3-4e0a-8b4c-187c752ef637/2026-12-29T16%3A38%3A19.631Z?event=layerfleet_backend_operation)
+  sent 2,121,628 of 50,947,030 app bytes. The gate took 224 s.
+  The next four gates took
+  [216 s](https://github.com/relayphone/relay/actions/runs/52566146900),
+  [210 s](https://github.com/relayphone/relay/actions/runs/52566968814),
+  [199 s](https://github.com/relayphone/relay/actions/runs/52567679230)
+  and [198 s](https://github.com/relayphone/relay/actions/runs/52568435971).
+  All five restored in under 14 s,
+  refreshed in under 44 s and passed 137 fresh tests on distinct leases.
+  The [sixth run](https://github.com/relayphone/relay/actions/runs/52569143463)
+  restored in 9.6 s and refreshed in 41.1 s. Artifact 18165841782
+  verified 137 passes, but the OTA advanced during testing and the
+  reporter rejected the old source. The 242 s gate reset the streak
+  to zero. Verify [pinned benchmarks](https://github.com/relayphone/relay/pull/5451)
+  with the same timing, source, digest and fresh xcresult requirements.
   Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.

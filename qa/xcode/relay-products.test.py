@@ -88,6 +88,14 @@ class RelayProducts(unittest.TestCase):
             self.assertEqual(self.count([dict(replay, display_title=title)]), 0)
         self.assertEqual(self.count([replay, gate(1)], lambda f: f.update(root="same")), 1)
 
+    def test_pinned_benchmark_requires_exact_source_and_counts_reporter_failures(self):
+        run = dict(gate(2), display_title="Native iOS benchmark " + REV)
+        self.assertEqual(self.count([run, gate(1)]), 2)
+        for override in [dict(display_title="Native iOS benchmark " + "e" * 40),
+                         dict(conclusion="failure"), dict(updated_at="2026-12-29T11:04:00Z")]:
+            self.assertEqual(self.count([dict(run, **override), gate(1)]), 0)
+        self.assertEqual(self.count([run, gate(1)], lambda f: f.update(root="same")), 1)
+
     def test_retry_uses_its_own_queue_and_reporting_window(self):
         run = dict(gate(3), run_attempt=2, updated_at="2026-12-29T11:04:50Z")
         attempt = dict(run, created_at="2026-12-29T11:01:30Z", run_started_at="2026-12-29T11:01:50Z")
