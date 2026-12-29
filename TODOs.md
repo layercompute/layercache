@@ -204,10 +204,21 @@ records the proposal; implementation and actual-device savings remain open.
   The [third](https://github.com/relayphone/relay/actions/runs/52546609375)
   [sent 2,121,623 bytes](https://us.posthog.com/project/771702/events/655cbeb4-995c-4369-ac03-120524ea14ea/2026-12-29T14%3A58%3A53.926Z?event=layerfleet_backend_operation)
   in 8.1 s. Restore took 11.9 s and refresh took 54.4 s. The complete
-  gate took 245 s, resetting the streak. [Fleet #362](https://github.com/layercompute/layerfleet/pull/362)
-  overlaps test archive extraction and records each transfer path. Fleet
-  owns live handoff timing and verification of incremental uploads across
-  a JS change.
+  gate took 245 s, resetting the streak.
+  [Fleet #362](https://github.com/layercompute/layerfleet/commit/be5e22d8f5156ae08313df260673c502f95b2e57)
+  [deployed](https://github.com/layercompute/layerfleet/actions/runs/52552163822)
+  parallel extraction and separate SSD and R2 timings. The
+  [fourth replay](https://github.com/relayphone/relay/actions/runs/52556246269)
+  verified worker `0010268b` and 137 fresh passes in artifact 18161181667.
+  The [worker](https://us.posthog.com/project/771702/events/ec009816-3d7b-4476-9393-4a10870fef52/2026-12-29T16%3A09%3A30.844Z?event=layerfleet_backend_operation)
+  downloaded the pair in 7.8 s and reused XCTest. JS preparation timed
+  out at 120 s, triggering 994 s of app compilation. Both test inputs
+  missed locally. The app lookup took 3.0 s, R2 transfer took 6.5 s
+  and extraction took 11.8 s. The gate took 1,471 s and the streak is
+  zero. [Relay #5433](https://github.com/relayphone/relay/pull/5433)
+  recovered the prior qualified pair in a read-only selection test
+  against these artifacts. Verify recovery on the next live gate.
+  Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
 
