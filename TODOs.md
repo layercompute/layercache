@@ -156,10 +156,25 @@ records the proposal; implementation and actual-device savings remain open.
   for an up-to-date pnpm install. Refresh took 74.7 s including 73.2 s
   preparing JS. Retaining the identical XCTest archive added 30.7 s
   after refresh, followed by 82.4 s uploading the app.
-  Keep reuse opt-in until ten consecutive gates meet all three timing
-  targets with fresh tests. [Fleet #360](https://github.com/layercompute/layerfleet/pull/360)
-  proposes a checksum-verified R2 copy per run. Verify that it removes
-  the duplicate test upload and measure the remaining app upload cost.
+  [Fleet #360](https://github.com/layercompute/layerfleet/commit/2f75acdab4b52296899bb994ac3aaa830641c0b5)
+  [deployed](https://github.com/layercompute/layerfleet/actions/runs/52502454535)
+  checksum-verified R2 copies for matching XCTest archives. The
+  [first run](https://github.com/relayphone/relay/actions/runs/52505439272)
+  on [f798167](https://github.com/relayphone/relay/commit/f7981673e061f2af63a7de385b698762703b5e05)
+  passed 137 tests in 974 s and retained artifact 18139161527. The
+  [worker](https://us.posthog.com/project/771702/events/06c45b4a-d456-4c4f-84d3-f779bcdfb167/2026-12-29T11%3A09%3A29.434Z?event=layerfleet_backend_operation)
+  fetched both candidates in 13.4 s, but both keys missed. Server
+  TypeScript and Go worker test edits invalidated both products and
+  cost 611.5 s in Xcode. [Relay #5382](https://github.com/relayphone/relay/pull/5382)
+  addresses this case. The [same-source replay](https://github.com/relayphone/relay/actions/runs/52508404987)
+  took 232 s including queue and reporting. Artifact 18139291643
+  matched the seed's JS and XCTest digests and all 137 test IDs, with a
+  new lease, archive destination, test run and xcresult. The [worker](https://us.posthog.com/project/771702/events/05d89227-f19a-4eed-a59a-4bddf2ebd68d/2026-12-29T11%3A15%3A31.391Z?event=layerfleet_backend_operation)
+  restored both products in 17.8 s, prepared JS in 39.8 s and skipped
+  native compilation. Test retention took 6.9 s entirely within app
+  refresh. Uploading the refreshed app took 38.7 s. This is the first
+  qualifying hit since the miss. Keep reuse opt-in until ten consecutive
+  gates meet all three timing targets with fresh tests.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
