@@ -230,8 +230,35 @@ records the proposal; implementation and actual-device savings remain open.
   restored in 9.6 s and refreshed in 41.1 s. Artifact 18165841782
   verified 137 passes, but the OTA advanced during testing and the
   reporter rejected the old source. The 242 s gate reset the streak
-  to zero. Verify [pinned benchmarks](https://github.com/relayphone/relay/pull/5451)
-  with the same timing, source, digest and fresh xcresult requirements.
+  to zero. The [first pinned benchmark](https://github.com/relayphone/relay/actions/runs/52596893164)
+  after [Relay #5451](https://github.com/relayphone/relay/commit/18958cac204051ceff21b69b1d5e0bcb8e166381)
+  selected the pair from 52568435971. The final source recheck passed
+  and publishing stayed off. Artifact 18178974066 verified both archives,
+  JS digests, the xcresult and 137 fresh passes. The [worker](https://us.posthog.com/project/771702/events/7be51e0b-2f43-4213-8c0f-84025a4b682a/2026-12-29T20%3A13%3A11.934Z?event=layerfleet_backend_operation)
+  timed out verifying Git LFS after 40.1 s and rebuilt both products.
+  The gate took 2,824 s and scored zero of ten.
+  [Fleet #363](https://github.com/layercompute/layerfleet/commit/b8fb32c1ca1a1118fa52443490f873ee7b12c9fa)
+  gave the cold inventory 30 s. The [release job](https://github.com/layercompute/layerfleet/actions/runs/52608001714/job/162790633527)
+  verified the published worker `e68313a0`. The owned Mac adopted it at
+  20:50 UTC. The [next pinned benchmark](https://github.com/relayphone/relay/actions/runs/52611644896)
+  compiled both products from scratch. Both Xcode builds succeeded but
+  the worker timed out before it could return the test archive. Artifact
+  18186109460 contains no test result. The lease was cleaned up. The
+  fetch took 79.8 s but no LFS outcome survived, so the cause of the
+  second miss is unknown. The streak remains zero.
+  [Relay #5475](https://github.com/relayphone/relay/commit/3dfd4c99becc34019c2988f263b686b4ccfb5b7f)
+  kept the admitted 52568435971 pair selectable after both rebuilds.
+  [Qualification](qa/xcode/relay_products.py) checks the exact attempt's
+  lease, fresh test step, retained proof, final recheck and skipped
+  publishing job on replays. All ten [offline controls](qa/xcode/relay-products.test.py)
+  passed. The job checks also passed on 52568435971 and 52596893164.
+  On the December 29 overnight shift, the Fleet and Relay owners are
+  checking incremental downloads and recovery after missing product keys.
+  [Fleet #369](https://github.com/layercompute/layerfleet/pull/369) reconstructs
+  the app from a verified SSD seed and changed R2 ranges. Its
+  [integration test](https://github.com/layercompute/layerfleet/blob/e8e9522c5ff8b93f80cc1ebd202c296c7b731a49/packages/worker/test/TestInputCache.test.ts)
+  verified three ranges and seven fallback cases. Confirm bytes on a live
+  replay, with both digests checked and fresh tests on each lease.
   Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
@@ -374,6 +401,13 @@ records the proposal; implementation and actual-device savings remain open.
   IDs. Confirm 204 on the next live full PR after deploying the fix.
   Require a matching live full PR and main run, a negative control and
   measured fresh outcomes per check before enabling reuse or claiming savings.
+  On December 29 the LayerCache qualification owner added a
+  [per-job report](https://github.com/layercompute/layercache/pull/172).
+  Ten [tests](https://github.com/layercompute/layercache/blob/761a026d7531cdf52aeb6a94f77987bba0160029/qa/relay-attestations.test.mjs)
+  cover retries, evidence gaps and stale toolchains. Across 271 main
+  pushes through 21:00 UTC, the four matching runs predated toolchain
+  changes. Keep observation enabled until each selected job has ten
+  current fresh agreements, zero disagreements and a verified negative control.
 
 - [ ] **Explain opaque misses without changing fresh CI fallback.**
   December 26, LayerCache attestation owner. Relay [run 52000858690](https://github.com/relayphone/relay/actions/runs/52000858690)

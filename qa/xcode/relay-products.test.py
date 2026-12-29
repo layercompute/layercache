@@ -66,6 +66,37 @@ def evidence(run, change=lambda files: None):
 
 
 class RelayProducts(unittest.TestCase):
+    def test_require_the_read_only_jobs_of_the_attempt_that_produced_the_proof(self):
+        run = dict(gate(3), run_attempt=2, head_sha="e" * 40, display_title="Native iOS benchmark " + REV)
+        common = dict(status="completed", run_id=3, run_attempt=2, head_sha=run["head_sha"])
+        admission = dict(name="Verify the checked main source and OTA eligibility", conclusion="success")
+        steps = [admission, dict(name="Queue an Xcode Cloud Mac for up to four minutes", conclusion="skipped")]
+        steps.extend(dict(name=name, conclusion="success") for name in (
+            "Lease an owned LayerFleet Mac for the OTA native tests",
+            "Run PhoneLink smoke and PhoneCalls tests bound to the app JavaScript",
+            "Release this job's lease", "Retain native proof and original xcresult"))
+        build = dict(common, name="xcr native iOS OTA", conclusion="success", steps=steps)
+        recheck = dict(common, name="Recheck the pinned replay and existing acceptance after testing",
+                       conclusion="success", steps=[admission])
+        report = dict(common, name="Record the successful xcr result on the tested SHA", conclusion="skipped")
+
+        def verify(first=build, last=report, middle=recheck):
+            payload = dict(total_count=3, jobs=[first, middle, last])
+            with patch.object(qa, "api", return_value=json.dumps(payload)) as request:
+                qa.verify_replay_jobs(run)
+                request.assert_called_once_with("runs/3/attempts/2/jobs?per_page=100")
+
+        verify()
+        for change in (dict(run_attempt=1), dict(head_sha=REV), dict(run_id=2),
+                       dict(steps=steps[:-2]), dict(steps=steps + [steps[-1]]),
+                       dict(steps=[admission, dict(steps[1], conclusion="success"), *steps[2:]])):
+            with self.assertRaises(qa.StreakEnded):
+                verify(dict(build, **change))
+        with self.assertRaises(qa.StreakEnded):
+            verify(last=dict(report, conclusion="success"))
+        with self.assertRaises(qa.StreakEnded):
+            verify(middle=dict(recheck, steps=[]))
+
     def count(self, runs, change=lambda files: None):
         def load(run):
             return qa.archive(evidence(run, change))
@@ -79,6 +110,12 @@ class RelayProducts(unittest.TestCase):
         for override in [dict(conclusion="failure"), dict(conclusion="cancelled"),
                          dict(head_branch="topic"), dict(updated_at="2026-12-29T11:04:00Z")]:
             self.assertEqual(self.count(runs[:2] + [dict(runs[2], **override)] + runs[3:]), 2)
+
+    def test_accept_only_main_when_the_workflow_path_includes_a_ref(self):
+        run = gate(1)
+        for ref, expected in [("heads/main", 1), ("heads/other", 0), ("tags/main", 0)]:
+            qualified = dict(run, path=run["path"] + "@refs/" + ref)
+            self.assertEqual(self.count([qualified]), expected)
 
     def test_read_only_replay_requires_the_same_source_and_fresh_proof(self):
         replay = dict(gate(2), display_title="Native iOS replay " + REV)

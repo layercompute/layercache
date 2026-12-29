@@ -65,7 +65,38 @@ def archive(data):
     return z
 
 
+def verify_replay_jobs(run):
+    title = run["display_title"]
+    if not title.startswith(("Native iOS replay ", "Native iOS benchmark ")):
+        return
+    subject = "pinned replay" if title.startswith("Native iOS benchmark ") else "current OTA"
+    recheck = f"Recheck the {subject} and existing acceptance after testing"
+    native = "xcr native iOS OTA"
+    report = "Record the successful xcr result on the tested SHA"
+    result = json.loads(api(f"runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"))
+    jobs = result["jobs"]
+    require(result["total_count"] == len(jobs) == 3 and
+            all(j["run_id"] == run["id"] and j["run_attempt"] == run["run_attempt"]
+                and j["head_sha"] == run["head_sha"] and j["status"] == "completed" for j in jobs) and
+            {j["name"]: j["conclusion"] for j in jobs} ==
+            {native: "success", recheck: "success", report: "skipped"}, "unexpected replay jobs")
+
+    def step(job, name, expected="success"):
+        matches = [s["conclusion"] for j in jobs if j["name"] == job
+                   for s in j["steps"] if s["name"] == name]
+        require(matches == [expected], "unexpected replay step: " + name)
+
+    for job in (native, recheck):
+        step(job, "Verify the checked main source and OTA eligibility")
+    step(native, "Lease an owned LayerFleet Mac for the OTA native tests")
+    step(native, "Queue an Xcode Cloud Mac for up to four minutes", "skipped")
+    step(native, "Run PhoneLink smoke and PhoneCalls tests bound to the app JavaScript")
+    step(native, "Release this job's lease")
+    step(native, "Retain native proof and original xcresult")
+
+
 def load_proof(run):
+    verify_replay_jobs(run)
     name = f"native-ios-proof-ota-{run['id']}-{run['run_attempt']}"
     artifacts = json.loads(api(f"runs/{run['id']}/artifacts?name={name}"))
     require(artifacts["total_count"] == 1, "missing or ambiguous evidence")
@@ -132,9 +163,11 @@ def verify(run, z):
 def streak(runs, load=load_proof):
     seen = (set(), set(), set(), set())
     count = 0
+    workflow = ".github/workflows/" + GATE
     for run in runs[:TARGET]:
         try:
-            require(run["path"] == ".github/workflows/" + GATE and run["event"] == "workflow_dispatch"
+            require(run["path"] in (workflow, workflow + "@refs/heads/main")
+                    and run["event"] == "workflow_dispatch"
                     and run["head_branch"] == "main" and
                     run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPO,
                     "unexpected workflow")
