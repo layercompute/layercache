@@ -176,6 +176,18 @@ records the proposal; implementation and actual-device savings remain open.
   app refresh. Uploading the refreshed app took 38.7 s. This was the
   first qualifying hit since the miss. LayerCache QA owns the
   [streak check](qa/xcode/README.md#relay-simulator-products).
+  [Relay #5398](https://github.com/relayphone/relay/commit/77d13c135590f53ae114cb25c230849e638552e3)
+  [passed on main](https://github.com/relayphone/relay/actions/runs/52527612422).
+  In a [replay of 29 first-parent changes](https://github.com/relayphone/relay/compare/f73f510fdfd28f8515c82ff5770777aab69a05cf...d6ed556612ee2005bbb27abf0bda9d1352a83534),
+  both source keys stayed stable on 25 changes, up from 15. Worker setup,
+  toolchain and archive verification still determine actual hits.
+  [Fleet #361](https://github.com/layercompute/layerfleet/pull/361) tests
+  sending only changed bytes after refreshing the app. A synthetic
+  81,909,538-byte ZIP needed 10,560,017 bytes and seven copy ranges.
+  The reconstructed SHA-256 matched. Fleet owns live qualification on the
+  owned Mac. Check the confirmed delta size, upload time and whole gate
+  against the [full upload](https://github.com/relayphone/relay/actions/runs/52508404987).
+  Count fallback uploads and verify the new archive independently of its source.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
 
