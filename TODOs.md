@@ -112,8 +112,14 @@ records the proposal; implementation and actual-device savings remain open.
   JS finished in 50.5 s. Both products missed and setup took 322 s.
   All 115 tests passed in a 16m 01s gate. Proof artifact 18099435026
   retained the xcresult and matching JS digests. Hermes embedded distinct
-  input paths, so the app could not qualify. Verify [stable Hermes inputs](https://github.com/relayphone/relay/pull/5311)
-  on a fresh seed before counting combined hits.
+  input paths, so the app could not qualify.
+  With [stable Hermes inputs](https://github.com/relayphone/relay/commit/d77dd9fc759b0c51fd6ae78cf83be24e0320580e)
+  and [scoped Pods setup](https://github.com/relayphone/relay/commit/380709c0d935eb0bc5a0a9bdcccb83d77b8f98be),
+  the [December 29 seed](https://github.com/relayphone/relay/actions/runs/52419163291)
+  qualified both products. Xcode and standalone Hermes produced identical
+  bundles. Artifact 18100764685 verified the xcresult, JS digests and 137
+  fresh passes including the original 115. PostHog recorded two misses
+  and two Xcode invocations. Another lease overlapped the 11m 43s gate.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
