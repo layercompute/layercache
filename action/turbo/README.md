@@ -91,6 +91,7 @@ with:
   compatibility: linux-amd64-node24-schema1
   cache-mode: read-write
   retry-tasks: |
+    //#lint
     @acme/mobile#build
     @acme/mobile#test:unit
 ```

@@ -31,8 +31,10 @@ records the proposal; implementation and actual-device savings remain open.
   with the Relay CI owner.
 
   December 30 [action candidate](https://github.com/layercompute/layercache/commit/6ec2ad97941ffed747ee6c1223f5fed51f836734).
-  Strict typechecking and all 25 action tests passed, including the
-  [retry controls](action/turbo/retry.test.ts).
+  After the [root task fix](https://github.com/layercompute/layercache/pull/180#discussion_r5101136958),
+  strict typechecking and all 26 action tests passed, including the
+  [retry controls](action/turbo/retry.test.ts). A Turbo 2.10.12 dry run
+  emitted both `//#lint` and `widget#lint`. Each can opt in independently.
   At 17:25 UTC a normal Turbo 2.10.12 writer and remote-only reader on
   Relay's Team profile restored two of two outputs with matching digests.
   At 17:27 UTC a new pair hit HTTP 507 under the 8 GiB host reserve.

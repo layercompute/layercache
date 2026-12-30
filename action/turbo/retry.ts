@@ -23,7 +23,7 @@ function validTasks(ids: unknown): ids is string[] {
       (id) =>
         typeof id === 'string' &&
         id.length <= 256 &&
-        /^(?:@[\w.-]+\/)?[\w.-]+#[\w.:-]+$/.test(id),
+        /^(?:\/\/|(?:@[\w.-]+\/)?[\w.-]+)#[\w.:-]+$/.test(id),
     )
   );
 }

@@ -85,6 +85,28 @@ async function fixture(t: TestContext) {
   return { state, source, task, path, meta, runs, cache };
 }
 
+test('root and package retries match exact task IDs', linux, async (t) => {
+  const { state, source, task } = await fixture(t);
+  const ids = ['//#lint', '//#format:check', 'app#build', taskId];
+  state.retryTasks = retryTasks(
+    { ...env, 'INPUT_RETRY-TASKS': ids.join('\r\n') },
+    'read-write',
+  );
+  assert.deepEqual(state.retryTasks, ids);
+  assert.ok(canRetry(env, state));
+  const batch = collectRetries(state, sha);
+  batch.observe({
+    ...source,
+    tasks: [
+      { ...task, taskId: '//#lint' },
+      { ...task, taskId: 'app#lint', hash: '0123456789abcdef' },
+    ],
+  });
+  assert.deepEqual([...batch.candidates.keys()], [hash]);
+  for (const value of ['/#lint', '///#lint', '//#', '//#*', '//app#lint'])
+    assert.throws(() => retryTasks({ ...env, 'INPUT_RETRY-TASKS': value }, ''));
+});
+
 test(
   'retries require opt-in and matching main write policy',
   linux,
@@ -151,6 +173,7 @@ test(
     const { state, source, runs } = await fixture(t);
     const job = {
       ...env,
+      'INPUT_RETRY-TASKS': `//#lint\n${taskId}`,
       'INPUT_TEAM-URL': endpoint,
       INPUT_COMPATIBILITY: 'linux',
       GITHUB_REPOSITORY: 'acme/widget',
@@ -207,7 +230,7 @@ test(
         if (path === 'state') saved = value;
       },
     });
-    assert.deepEqual(JSON.parse(saved).retryTasks, [taskId]);
+    assert.deepEqual(JSON.parse(saved).retryTasks, ['//#lint', taskId]);
     assert.ok(!saved.includes('setup'));
     post = true;
     const now = Date.now();
