@@ -1,0 +1,163 @@
+# Relay simulator replays on December 29–30, 2026
+
+These runs exercised the owned Mac with [one previously accepted source](https://github.com/relayphone/relay/commit/77d13c135590f53ae114cb25c230849e638552e3)
+and [its admitted baseline](https://github.com/relayphone/relay/actions/runs/52568435971).
+The workflow rechecks acceptance and skips publication. A replay tests
+archive reconstruction, JS refresh, signing and fresh execution. Transfer
+savings on this input do not predict savings across arbitrary JS edits.
+
+## Qualification
+
+Run `python3 -B qa/xcode/relay_products.py` from the LayerCache root
+with GitHub read access. The [verifier](../../qa/xcode/relay_products.py)
+counts consecutive valid gates from newest to oldest. It rejects a miss,
+incomplete proof, repeated lease, repeated test run or repeated xcresult.
+The [controls](../../qa/xcode/relay-products.test.py) cover failures and reruns.
+
+Each qualifying gate must reuse both products, restore in under 30 seconds,
+prepare JS in under 60 seconds and finish in under 240 seconds. Restore
+is `productDownload`. Transfers overlap setup. For staged XCTest, this
+interval also covers retention and any fallback.
+Preparation is the larger of `productJavaScript` and `productRefresh`.
+These phases overlap. Gate time includes GitHub queueing and the final
+acceptance recheck. The test job must execute all 137 tests and retain
+the result on the same lease with matching app, JS and test digests.
+
+## Observations through 04:36:47 UTC
+
+Of 22 attempts, 17 reused both products, two rebuilt the app and three
+ended before testing. The 19 completed suites passed all 137 tests on
+distinct leases with distinct run and xcresult identities. Only replay
+27 met all three timing targets. The current streak at this cutoff was
+zero. Replays use the same source, so these 2,603 passes exercise the
+same suite repeatedly.
+
+Among the 17 dual hits, seven test jobs read both inputs locally.
+Median time to retrieve and unpack the inputs was 4.311 s on those
+seven runs and 30.586 s on the other ten. These groups span different
+worker versions and host conditions. Other factors may explain part of the gap.
+
+Run links open the exact workflow. Artifact IDs identify its evidence
+while retained. The first three artifacts record failures. Dashes mark
+unscored phases. “Ranges” means the build reconstructed the app from a
+verified seed and changed R2 ranges. The last column reports where the
+test job read the resulting app and XCTest archives, in that order.
+
+| Replay | Artifact | Reused | Restore (s) | Prep (s) | Gate (s) | App retrieval | Test inputs |
+| --- | --- | --- | ---: | ---: | ---: | --- | --- |
+| [12](https://github.com/relayphone/relay/actions/runs/52611644896) | 18186109460 | Timed out | — | — | 3020 | — | — |
+| [13](https://github.com/relayphone/relay/actions/runs/52625515247) | 18188384185 | Timed out | — | — | 1182 | — | — |
+| [14](https://github.com/relayphone/relay/actions/runs/52641535126) | 18194723044 | No lease | — | — | 86 | — | — |
+| [15](https://github.com/relayphone/relay/actions/runs/52642204650) | 18195507794 | Both | 18.929 | 41.564 | 288 | Full | SSD / SSD |
+| [16](https://github.com/relayphone/relay/actions/runs/52643033846) | 18195124256 | Both | 29.673 | 79.135 | 306 | Full | SSD / R2 |
+| [17](https://github.com/relayphone/relay/actions/runs/52644208327) | 18197970029 | Both | 34.053 | 39.857 | 347 | Full | SSD / R2 |
+| [18](https://github.com/relayphone/relay/actions/runs/52645155951) | 18196609715 | Both | 39.853 | 60.945 | 352 | Full | R2 / R2 |
+| [19](https://github.com/relayphone/relay/actions/runs/52647666039) | 18199976579 | XCTest | — | — | 1854 | Full | R2 / R2 |
+| [20](https://github.com/relayphone/relay/actions/runs/52654734642) | 18201925517 | Both | 67.281 | 54.780 | 341 | Full | SSD / SSD |
+| [21](https://github.com/relayphone/relay/actions/runs/52655725688) | 18200723535 | Both | 40.388 | 88.049 | 305 | Full | SSD / SSD |
+| [22](https://github.com/relayphone/relay/actions/runs/52656669672) | 18200858975 | Both | 35.518 | 76.102 | 302 | Full | SSD / SSD |
+| [23](https://github.com/relayphone/relay/actions/runs/52657503883) | 18202093483 | Both | 40.787 | 55.271 | 272 | Full | SSD / SSD |
+| [24](https://github.com/relayphone/relay/actions/runs/52665497632) | 18206175603 | Both | 26.158 | 82.820 | 303 | Full | SSD / SSD |
+| [25](https://github.com/relayphone/relay/actions/runs/52666257853) | 18206770302 | Both | 54.296 | 79.497 | 369 | Ranges | R2 / R2 |
+| [26](https://github.com/relayphone/relay/actions/runs/52667134247) | 18204669803 | Both | 21.266 | 89.248 | 332 | Full | SSD / R2 |
+| [27](https://github.com/relayphone/relay/actions/runs/52667984891) | 18207225612 | Both | 29.077 | 52.303 | 231 | Ranges | SSD / SSD |
+| [28](https://github.com/relayphone/relay/actions/runs/52668653990) | 18206802188 | Both | 22.931 | 47.446 | 257 | Full | SSD / R2 |
+| [29](https://github.com/relayphone/relay/actions/runs/52669349943) | 18207526616 | Both | 21.217 | 53.910 | 444 | Ranges | R2 / R2 |
+| [30](https://github.com/relayphone/relay/actions/runs/52672809456) | 18210680252 | XCTest | — | — | 1592 | Full | R2 / R2 |
+| [31](https://github.com/relayphone/relay/actions/runs/52677452010) | 18211226066 | Both | 18.998 | 59.919 | 378 | Full | SSD / R2 |
+| [32](https://github.com/relayphone/relay/actions/runs/52678345663) | 18210709182 | Both | 23.780 | 158.104 | 390 | Full | SSD / R2 |
+| [33](https://github.com/relayphone/relay/actions/runs/52679249274) | 18210119862 | Both | 37.094 | 153.265 | 457 | Full | R2 / R2 |
+
+## What changed on the Mac
+
+- **12–14.** The worker at [#363](https://github.com/layercompute/layerfleet/pull/363)
+  completed both native builds twice but timed out before testing.
+  Replay 14 failed at placement. [Relay #5475](https://github.com/relayphone/relay/pull/5475)
+  keeps the admitted baseline selectable after a failed attempt.
+- **15–19.** [8a6fa64](https://github.com/layercompute/layerfleet/commit/8a6fa646d84a77730c6d138c95031dd5ed71fa8a)
+  included [bounded archive retries and timings](https://github.com/layercompute/layerfleet/pull/371),
+  [progress-aware transfers](https://github.com/layercompute/layerfleet/pull/377)
+  and [verified XCTest retention](https://github.com/layercompute/layerfleet/pull/382).
+  The [upload on 18](https://us.posthog.com/project/771702/events/575dd61e-02fc-4622-a44c-aa7486e8f4df/2026-12-30T00%3A26%3A01.167Z?event=layerfleet_backend_operation)
+  sent 2,121,615 of 50,947,017 app bytes. The next run downloaded both
+  archives in 29.5 s but JS preparation timed out. Xcode rebuilt the
+  app. The selector rejected the zero app key and recovered the last pair.
+- **20–23.** [20ef70f](https://github.com/layercompute/layerfleet/commit/20ef70f09f24a068c307fc579b4d70fad10164b3)
+  included [SSD refill after remote verification](https://github.com/layercompute/layerfleet/pull/389).
+  All four test jobs read both archives locally. Replay 20 waited 94 s
+  for the final eligibility job. On 22 and 23 the prior app's SSD entry
+  was touched but its verified read counter never advanced. The worker
+  fell back after six seconds without requesting any changed ranges.
+- **24–29.** [8b4b852](https://github.com/layercompute/layerfleet/commit/8b4b85235b01946f1b3f141c13f2dabed6299aca)
+  allowed twelve seconds for verified local reads during setup. Delaying
+  headers by 6.2 s for the app and 3.2 s for XCTest had reproduced the misses.
+  The test-stage limit was still three seconds. On 28, a 3.004 s SSD
+  miss forced a second XCTest download. On 29, initial queueing took 82 s
+  and the test job spent 85.651 s retrieving and unpacking both inputs.
+- **30.** [84a9349](https://github.com/layercompute/layerfleet/commit/84a93491361f1f2c96baa9f5906da56fb2109924)
+  included [an eight-second test-stage budget](https://github.com/layercompute/layerfleet/pull/397)
+  shared across destination lookup, source reauthorization and source read.
+  The newly started worker downloaded both products in 18.060 s. JS
+  preparation timed out at 121.326 s. Xcode spent 1,082.833 s rebuilding
+  the app. XCTest was reused. The test job missed both archives locally
+  and fetched both from R2. All 137 tests passed and the lease was released.
+
+- **31–33.** [48b3b27](https://github.com/layercompute/layerfleet/commit/48b3b27ba88594e2626b8b075a5088a63ff3d8d8)
+  includes [#401](https://github.com/layercompute/layerfleet/pull/401).
+  A compatible, verified and extracted app can wait up to 180 seconds
+  for JS. Failed downloads and extractions keep the earlier cutoff.
+  Tests reproduced a valid 150 s embed, a stalled embed and both failed
+  restore paths. The 60 s qualification limit is unchanged.
+  GitHub [blocked the hosted job before startup](https://github.com/layercompute/layerfleet/actions/runs/52675053898/job/163015247730)
+  because of billing. On the merged tree all 176 Linux test files
+  passed (2,903 passes, 19 skips) and the Mac passed 766 checks.
+  Both production origins served the independently built worker and
+  CLI. At 04:13 UTC the Mac adopted worker `047ee4aa`. Replay 31 then
+  refreshed the app in 59.919 s without needing the extension. The
+  worker read the app locally but downloaded XCTest again. The initial
+  job started 64 s after dispatch.
+  Replay 32 took 147.346 s to prepare JS and 158.104 s to refresh
+  the app. It exercised the extended window on the live worker. Both
+  products hit and Xcode did no native compilation or linking.
+  The performance gate still missed. The prior app seed returned no
+  headers within 12 s, so the worker downloaded the complete app.
+  The XCTest seed returned 404 in 3 ms, and the test job had to
+  download the archive again. Neither run shared the Mac with another
+  lease. Gate times were 378 s and 390 s.
+  [Replay 31](https://us.posthog.com/project/771702/events/f01a5e55-fcb9-4a1c-b8c6-423d24dc2079/2026-12-30T04%3A19%3A21.336Z?event=layerfleet_backend_operation)
+  uploaded 2,121,614 of 50,947,016 app bytes.
+  [Replay 32](https://us.posthog.com/project/771702/events/0d9af609-f2c1-4dc3-aaf4-a6a2d169f253/2026-12-30T04%3A26%3A20.062Z?event=layerfleet_backend_operation)
+  uploaded 2,121,619 of 50,947,021 app bytes.
+  Replay 33 exercised the extension again with a 142.847 s embed and
+  153.265 s refresh. It also avoided native compilation and linking.
+  Setup took 63.979 s, including 56 s in pnpm with an up-to-date
+  lockfile. The app seed timed out again, and the worker fetched both
+  full archives. App download continued past 30 s because it had
+  received 16 MiB. The restore still missed its target at 37.094 s.
+
+On 31–33 the test-stage XCTest downloads took 13.584 s, 11.358 s and
+14.273 s. Subtracting the recorded transfer and verification left
+3.008 s, 3.004 s and 3.004 s for the other work, including the SSD refill.
+The [optional writes](https://github.com/layercompute/layerfleet/blob/48b3b27ba88594e2626b8b075a5088a63ff3d8d8/packages/worker/src/Backend.ts#L533-L545)
+and [post-upload fills](https://github.com/layercompute/layerfleet/blob/48b3b27ba88594e2626b8b075a5088a63ff3d8d8/packages/worker/src/Backend.ts#L854-L865)
+have a three-second budget. The [local PUT](https://github.com/layercompute/layerfleet/blob/48b3b27ba88594e2626b8b075a5088a63ff3d8d8/packages/worker/src/TestInputCache.ts#L211-L226)
+does not record HTTP status. A missing mapping cannot distinguish a
+deadline from an HTTP error. Record the stage, elapsed time and HTTP
+status before tuning that budget. R2 remains authoritative.
+
+## Bytes across the network
+
+Only the app payload at build time is counted here. The test job can
+download either archive again. The figures exclude headers, other assets
+and any unmeasured retries.
+
+| Worker report | App bytes requested / total | App bytes uploaded / total | Test job |
+| --- | ---: | ---: | --- |
+| [25](https://us.posthog.com/project/771702/events/06b5993a-ecaa-46f0-b254-4a15b62d8b28/2026-12-30T02%3A55%3A32.728Z?event=layerfleet_backend_operation) | 2,121,616 / 50,947,018 | 2,121,631 / 50,947,033 | Fetched both in full |
+| [27](https://us.posthog.com/project/771702/events/1293c713-d503-42f4-b80b-7338d0beac22/2026-12-30T03%3A07%3A03.571Z?event=layerfleet_backend_operation) | 2,121,616 / 50,947,018 | 2,121,622 / 50,947,024 | Both local |
+| [29](https://us.posthog.com/project/771702/events/3e93224a-814d-4dd9-8bd2-80a6e86f0d7b/2026-12-30T03%3A18%3A11.614Z?event=layerfleet_backend_operation) | 2,121,621 / 50,947,023 | 2,121,622 / 50,947,024 | Fetched both in full |
+
+Replay 27 saved 95.84% of the app payload in each direction and passed
+all three time limits. Its test job read the app in 139 ms and XCTest
+in 219 ms. Replay 28 reset the streak even though restore and preparation
+both met their targets. Keep the opt-in until ten consecutive gates pass.

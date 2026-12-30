@@ -252,13 +252,25 @@ records the proposal; implementation and actual-device savings remain open.
   lease, fresh test step, retained proof, final recheck and skipped
   publishing job on replays. All ten [offline controls](qa/xcode/relay-products.test.py)
   passed. The job checks also passed on 52568435971 and 52596893164.
-  On the December 29 overnight shift, the Fleet and Relay owners are
-  checking incremental downloads and recovery after missing product keys.
-  [Fleet #369](https://github.com/layercompute/layerfleet/pull/369) reconstructs
-  the app from a verified SSD seed and changed R2 ranges. Its
-  [integration test](https://github.com/layercompute/layerfleet/blob/e8e9522c5ff8b93f80cc1ebd202c296c7b731a49/packages/worker/test/TestInputCache.test.ts)
-  verified three ranges and seven fallback cases. Confirm bytes on a live
-  replay, with both digests checked and fresh tests on each lease.
+  December 30, LayerCache qualification owner. The [overnight evidence](docs/evidence/relay-simulator-20261230.md)
+  confirms [Fleet #369](https://github.com/layercompute/layerfleet/pull/369)
+  reconstructed the app from verified SSD data and changed R2 ranges.
+  [Replay 27](https://github.com/relayphone/relay/actions/runs/52667984891)
+  fetched 2,121,616 of 50,947,018 app bytes, refreshed JS and signing,
+  retained XCTest and passed all 137 fresh tests. Both test inputs were
+  local. Restore took 29.077 s, preparation 52.303 s and the gate 231 s.
+  [Replay 28](https://github.com/relayphone/relay/actions/runs/52668653990)
+  reset the streak at 257 s. [Replay 30](https://github.com/relayphone/relay/actions/runs/52672809456)
+  hit the 120 s JS cutoff and rebuilt the app. [Fleet #401](https://github.com/layercompute/layerfleet/pull/401)
+  allows one extra minute only after a compatible app is extracted.
+  [Replay 32](https://github.com/relayphone/relay/actions/runs/52678345663)
+  used that extension at 147.346 s with no native compile or link.
+  The gate took 390 s and passed 137 fresh tests. [Replay 33](https://github.com/relayphone/relay/actions/runs/52679249274)
+  also reused the app after 142.847 s of JS preparation and passed all
+  137 tests in a 457 s gate. Through 04:36:47 UTC, 17 of 22 attempts
+  reused both products. One met all three targets.
+  The current streak was zero. Trace the missing XCTest SSD writes and
+  measure JS preparation and setup separately on the next verified run.
   Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
@@ -431,7 +443,23 @@ records the proposal; implementation and actual-device savings remain open.
   to `celesto-xl` for unit-audio. The policy digest and steps matched.
   A portal restart returned transient 502s, then passed health and rejected
   anonymous resolution with 401. All 92 stored blobs remained. Confirm a
-  fresh signed agreement on the new runner before counting it. Correlate
+  fresh signed agreement on the new runner before counting it.
+  From December 29 at 20:45:47 UTC to December 30 at 04:30:00 UTC the
+  [report](qa/relay-attestations.mjs) covered 73 main pushes. Of 21
+  completed observations, 20 lacked a passing base and tree match and
+  one changed the workflow. Another 51 runs were cancelled and one was
+  pending. The corresponding PRs had eight unsuccessful Checks, four
+  light Checks and nine successful full Checks. Eight of the nine tested
+  a different tree, as in [PR Check 52662047681](https://github.com/relayphone/relay/actions/runs/52662047681)
+  and [push 52664745496](https://github.com/relayphone/relay/actions/runs/52664745496).
+  The remaining [test merge](https://github.com/relayphone/relay/commit/efc4ff0b4a44aec6c946d9f4dec2f6f7c223e907)
+  matched the final tree, but Check changed relative to the tested base.
+  The [aggregate](https://github.com/relayphone/relay/actions/runs/52618546081/job/162834497792)
+  correctly ran fresh jobs. No job gained an agreement.
+  [Relay's audio routing](https://github.com/relayphone/relay/commit/3d00a2fcf144b3321a927510558f3ee57c97fd23)
+  now permits Agent37 on the first attempt. Only the exact Celesto XL
+  label qualifies under the current audio policy. Keep Agent37 results
+  separate and require independent qualification. Correlate
   the next eligible registry miss with operator logs. Keep public responses
   empty and fresh execution intact.
 
