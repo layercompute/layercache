@@ -182,3 +182,35 @@ and unneeded image. Never delete a lock inode with live waiters. Keep the
 observation identity separate from any independently operated production
 executor. Production rollout needs fresh comparisons and negative controls
 in the real CI planner.
+
+## Live Relay observation on December 30, 2026
+
+Two simultaneous requests for [Relay 2d123edc](https://github.com/relayphone/relay/commit/2d123edc3047e8e3b87d08a370cfe6d056d347c0)
+on the same Linux host started one offline container. The seven groups
+reported 1,854 passes and 63 existing skips, matching the group counts
+of a separate fresh run on [49fd46f](https://github.com/relayphone/relay/commit/49fd46fc87eca5fdbea38f7efd5d28607d4e5d41).
+The waiter verified the local result after 851.9 seconds. This saved one
+execution. Both callers waited for the cold suite.
+
+- The image ID was `sha256:e97dedbbcd6bb2f3b43af62940d8169494045fc2326eaa4030e6f9768cac06e4`.
+- The receipt key was `460c7697988e936bfaf65c63105b7ad6095212c9c29a5be7c938dde029869789`.
+  Completion was 15:35:25 UTC with expiry at 15:50:25 UTC.
+- The first wrapper exited nonzero after a successful suite because Team
+  publication returned HTTP 507 under host disk pressure. Removing build
+  stages from this trial restored write capacity without changing the
+  reserve. The original signed bytes reached Team storage on retry.
+- Three lookups with an existing grant took 286, 262 and 202 ms. Relay's
+  [independent Node observer](https://github.com/relayphone/relay/pull/5628)
+  verified the receipt at age 133.8 seconds. Shortening allowed age to one
+  nanosecond, changing the dependency digest or changing the executor pin
+  each yielded no verdict.
+- With authorization deferred until network access, three local hits took
+  223, 210 and 216 ms. Two Team lookups including grant acquisition took
+  1,093 and 816 ms. The latter crossed the 15:45 UTC slot boundary.
+
+The separate main check audit from 08:45:36 to 15:25 UTC inspected 19
+runs among 32 pushes. Twelve were cancelled and one was pending. Each
+check had 16 misses without a matching landed check marker. Tooling and
+Fallow each had two agreements, unit had one, and desktop and unit-audio
+had none. No disagreements were observed. No check met the ten-comparison
+target. The shared mobile trial does not count toward those totals.

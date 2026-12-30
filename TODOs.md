@@ -351,11 +351,12 @@ records the proposal; implementation and actual-device savings remain open.
 
 - [ ] **Qualify test-result reuse before runner allocation.**
   December 30, LayerCache and Relay CI owners. Avoid redispatching a
-  freshly completed mobile workflow task. Qualify an opt-in verifier
-  against an independently pinned managed executor. Require exact task
-  inputs, dependency closure, argv, toolchain, platform and policy. Prove
-  mismatches and untrusted results fall back to fresh execution. Leave
-  GitHub check issuance and enforcement unchanged.
+  freshly completed mobile workflow task. Require an independently pinned
+  managed executor and exact inputs, dependency closure, argv, toolchain,
+  platform and policy. Missing or invalid evidence must run fresh. Require
+  ten live comparisons per eligible check without disagreements plus
+  negative controls before enforcing. Relay CI owns narrower shard 0 and
+  Chromium inputs and fresh-run comparisons.
   The [offline CLI](internal/cli/receipt.go) and [verifier](internal/attest/receipt.go)
   passed [negative controls](internal/attest/receipt_test.go). The
   [Node fixture](qa/local-ci-reuse/receipt.mjs) ran 15 tests, verified one
@@ -363,8 +364,17 @@ records the proposal; implementation and actual-device savings remain open.
   Node 24.13.0 on Linux amd64. Relay CI independently matched the key
   and verified a synthetic mobile receipt for [cf60676](https://github.com/relayphone/relay/commit/cf60676db84c43c61e603a73030147c11a98f81d)
   against CLI source `9bcd5d2` with a dummy image digest. Ten negative
-  controls failed closed. [Provisioning and observation](docs/ci-optimization/managed-task-receipts.md)
-  remain open. No live authority or runner savings claimed.
+  controls failed closed.
+
+  December 30 [Linux observation](docs/ci-optimization/managed-task-receipts.md#live-relay-observation-on-december-30-2026).
+  The [Team CLI and local lock](https://github.com/layercompute/layercache/commit/7b68d1579abb8249bbda7cd796ac38fa99ea9bf1)
+  shared one real suite between two same-host requests. Relay verified
+  the remotely published result independently. The [publication retry](https://github.com/layercompute/layercache/commit/d165679ba7ff483d3fe24c504a9d5220a1aa04ae)
+  preserves completion time. [Lazy Team authorization](https://github.com/layercompute/layercache/commit/9ddb4fada5cd54a8112cef4de2e8af771d6d1aed)
+  delivered three local hits under 225 ms. Continue with a protected signer,
+  cross-host concurrent requests, stable write headroom, subsecond Team
+  lookups including authorization and [Relay planner qualification](https://github.com/relayphone/relay/pull/5628).
+  Required checks still execute. No main CI savings attributed yet.
 
   December 26, LayerCache portal and LayerFleet control plane. Let team
   administrators connect individual existing projects through a selected
