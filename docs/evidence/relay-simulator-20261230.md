@@ -258,3 +258,102 @@ compile with SHA-256
 These are individual measurements of the compiler step. The speedup only
 applies to identical JS. All 45 simulator and setup tests passed, including
 changes to the compiler, source map flags, corruption and compiler failure.
+
+## Metro and Hermes on the owned Mac
+
+[Relay #5569](https://github.com/relayphone/relay/commit/3b8a5b2bb7c54ff19952af981d26d29984073c4a)
+landed before [the checked source](https://github.com/relayphone/relay/commit/ceaa00180acfda19262dffcbf609595bffecb792).
+The main [Check](https://github.com/relayphone/relay/actions/runs/52703610322)
+passed. The simulator gates requested product reuse without an OTA callback.
+
+The [cold qualification](https://github.com/relayphone/relay/actions/runs/52707220947)
+took 837 s. Artifact 18223696738 recorded two misses. The lockfile, app
+package manifest and Apple scripts had changed since the earlier benchmark.
+Setup took 107.650 s, including 92 s for Pods. The app build took 466.562 s
+and the native test build took 73.156 s. JS preparation took 53.332 s.
+The phases overlap.
+
+The worker had no retained Metro or Hermes files at the start. It ran
+`hermesc` for about 34 s. After cleanup at 08:10:23 UTC, the retained scope
+contained `transforms.bin` (72,670,177 bytes), `index.json` (904,918 bytes)
+and `hermes.bin` (25,299,442 bytes). The original xcresult passed its ZIP
+integrity check. All 137 distinct tests in the reviewed suite passed with
+matching app, JS and test product digests on the same lease. This establishes
+a cold fill. Neither native product qualified for reuse on this run.
+
+[The first warm gate](https://github.com/relayphone/relay/actions/runs/52709401396)
+passed in 165 s. Artifact 18223846984 recorded hits for both products,
+20.024 s for restore and 13.877 s for preparation, including 12.957 s
+for JavaScript. No native compile or link ran. The setup phase took
+13.666 s and reused Pods. The app upload fell back to the full file
+and took 12.028 s. Both test inputs were local. All 137 tests passed on
+a new lease with a different test run ID and xcresult root. The bound JS
+digest matched the cold gate.
+
+After cleanup the worker verified contiguous coverage and checksums for
+5,652 Metro entries. The Hermes record finished 0.439 s after the Metro
+index closed. Process sampling began after JS preparation on this run.
+These timings suggest reuse, but the index alone cannot count transform
+hits or establish that the compiler never ran. The difference in whole
+gate time includes native compilation, setup and transfer effects.
+
+[The second warm gate](https://github.com/relayphone/relay/actions/runs/52709974885)
+passed in 163 s. Artifact 18223902598 recorded two product hits, 20.893 s
+for restore and 13.955 s for refresh, including 12.038 s for JS. Fleet
+sent 2,074,320 of 48,019,958 app bytes. The upload took 6.156 s.
+Both test inputs were local and all 137 tests passed again.
+
+Before assignment and after cleanup, the 25,299,442-byte Hermes record
+had SHA-256 `bc16759227e225e28a2573564ff17275158c9e8a87964084e270cadcb7c8927f`.
+Across 171 process samples covering preparation and refresh, the observer
+saw `ota-hermes.mjs` and no `hermesc`. The longest sampling gap was 271 ms.
+Bytecode finished 0.508 s after the Metro index. This is strong evidence
+of reuse. Both Metro stores verified all 5,652 entries. The sorted mapping
+from key to digest had the same SHA-256 on both sides
+(`a364b8c4ff48236f5b4f389d7b9cb026a3c14998437651bf0af871a85e597fdb`).
+The physical order changed, so comparing whole pack hashes would have
+missed that equivalence.
+
+## Warm qualification on ceaa00180a
+
+Times are in seconds. Each row links to one main dispatch. Restore
+includes retention of the staged test archive when applicable. A full
+app download after a range miss can still reuse the native product.
+
+| Gate | Artifact | Restore | Preparation | Total |
+| --- | ---: | ---: | ---: | ---: |
+| [1](https://github.com/relayphone/relay/actions/runs/52709401396) | 18223846984 | 20.024 | 13.877 | 165 |
+| [2](https://github.com/relayphone/relay/actions/runs/52709974885) | 18223902598 | 20.893 | 13.955 | 163 |
+| [3](https://github.com/relayphone/relay/actions/runs/52710631132) | 18224710840 | 27.211 | 6.797 | 159 |
+| [4](https://github.com/relayphone/relay/actions/runs/52711104175) | 18223762703 | 23.857 | 17.115 | 171 |
+| [5](https://github.com/relayphone/relay/actions/runs/52711589800) | 18223164375 | 20.667 | 14.343 | 170 |
+| [6](https://github.com/relayphone/relay/actions/runs/52712049996) | 18225165417 | 24.398 | 8.913 | 164 |
+| [7](https://github.com/relayphone/relay/actions/runs/52712536381) | 18225107071 | 19.329 | 14.229 | 173 |
+| [8](https://github.com/relayphone/relay/actions/runs/52713035418) | 18225081381 | 18.034 | 10.962 | 155 |
+| [9](https://github.com/relayphone/relay/actions/runs/52713476750) | 18225258000 | 22.194 | 9.985 | 161 |
+| [10](https://github.com/relayphone/relay/actions/runs/52713932819) | 18226000723 | 15.914 | 9.918 | 180 |
+
+Gate 3 reconstructed the app in 9.184 s. Setup took 17.377 s and
+retaining XCTest took another 8.320 s. The combined restore clock
+reached 27.211 s. Gate 4 fell back to the full app after 13.012 s.
+The worker received SSD headers after 6.579 s and returned a miss
+at 12.036 s. Its range or digest diagnostic is consistent with the
+shared 12 s deadline but does not identify which check failed.
+Gates 6, 9 and 10 also reported range fallbacks at 1.033 s, 12.802 s
+and 6.640 s. All four still reused the app without compiling it.
+
+The verifier read the ten consecutive successful dispatches after gate 10.
+All had both native hits, 137 passing tests from the reviewed suite,
+matching product and JS digests and distinct leases, test runs and xcresult
+roots. Median gate time was 164.5 s. All ten used the same application
+revision and bound JS. This measures repeated execution on a warm host.
+A changed JS input still needs a live measurement with this version of
+the Hermes wrapper.
+
+At 08:45:36 UTC on December 30, the Relay repository variable
+`RELAY_IOS_SIMULATOR_PRODUCTS` changed from `0` to `1`. The GitHub API
+confirmed the new value. The [workflow](https://github.com/relayphone/relay/blob/a041fc3904dffaa741ee33478e25179ee81705ea/.github/workflows/native-ios-gate.yml#L157-L162)
+selects verified products by default except for fresh DerivedData runs.
+Setting it back to `0` disables default selection. The ten runs explicitly
+requested reuse before that switch. They do not prove automatic selection
+on the next eligible OTA.
