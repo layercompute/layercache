@@ -22,6 +22,28 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Recover missed Turbo publications after transient host pressure.**
+  December 30, LayerCache Turbo action owner. [Relay Check](https://github.com/relayphone/relay/actions/runs/52793006038/job/163412712656)
+  lost three successful mobile uploads to HTTP 507. Preserve host and pool
+  reserves. Qualify an opt-in, bounded retry for trusted main pushes using
+  the original local archives. Prove a normal remote-only restore with
+  identical outputs and no extra executions. Confirm adoption separately
+  with the Relay CI owner.
+
+  December 30 [action candidate](https://github.com/layercompute/layercache/commit/6ec2ad97941ffed747ee6c1223f5fed51f836734).
+  After the [root task fix](https://github.com/layercompute/layercache/pull/180#discussion_r5101136958),
+  strict typechecking and all 26 action tests passed, including the
+  [retry controls](action/turbo/retry.test.ts). A Turbo 2.10.12 dry run
+  emitted both `//#lint` and `widget#lint`. Each can opt in independently.
+  At 17:25 UTC a normal Turbo 2.10.12 writer and remote-only reader on
+  Relay's Team profile restored two of two outputs with matching digests.
+  At 17:27 UTC a new pair hit HTTP 507 under the 8 GiB host reserve.
+  An isolated LayerCache server accepted both original archives
+  (`eb4726a09065a1bd`, `91107740fb9e20b2`). After deleting the outputs,
+  Turbo restored both remotely with identical SHA-256 digests and the
+  execution counter stayed at two. Production recovery and a trusted
+  workflow trial are still pending. [Limits and opt-in](action/turbo/README.md#retry-missing-uploads-on-trusted-main-pushes).
+
 - [ ] **Make verified, paired projects ready for LayerFleet automatically.**
   December 26, LayerCache portal owner. Both control planes paired Relay.
   The original rollout returned 401 for missing credentials and 403 for
@@ -385,6 +407,11 @@ records the proposal; implementation and actual-device savings remain open.
   The operator archived the trial image and verified a live Team write and
   identical readback. Missing images yield no verdict. Restore the exact
   image on a host with capacity before the next cold run.
+
+  [Receipt integration](https://github.com/layercompute/layercache/pull/179)
+  landed as `effba0f` after 13 required checks. A test-only receipt published
+  to Team Cache and verified in 259, 239 and 221 ms. Stale evidence was
+  rejected. Required CI remains unchanged.
 
   December 26, LayerCache portal and LayerFleet control plane. Let team
   administrators connect individual existing projects through a selected
