@@ -79,6 +79,39 @@ This action does not require Public Builds or a published CLI release. Turbo
 keeps its ordinary local cache unless `cache-mode: fresh` disables it. Full Local
 Cache management is provided by `action/setup`.
 
+## Retry missing uploads on trusted main pushes
+
+The optional `retry-tasks` input authorizes a second publication attempt for
+specific tasks. It defaults to empty. Pin a revision containing this feature
+before adding the input. The older example pins above predate it.
+
+```yaml
+with:
+  team-url: https://cache.example.com
+  compatibility: linux-amd64-node24-schema1
+  cache-mode: read-write
+  retry-tasks: |
+    @acme/mobile#build
+    @acme/mobile#test:unit
+```
+
+Use this only for trusted Linux pushes to `main` running unsigned Turbo
+2.10.12 with the default `.turbo/cache` directory. Every listed task must
+allow Team publication throughout the job. The action checks the final
+`TURBO_CACHE=local:rw,remote:rw` policy. Summaries cannot prove per-command
+overrides, so exclude tasks with different policies, signing, cache roots
+or credentials. PRs, read-only and fresh jobs do not opt in.
+
+After a successful report, the post step checks Team Cache for unique,
+successful cache misses from the current commit. Only an unambiguous HTTP
+404 permits a PUT of the original local archive. Metadata, timestamps,
+file locations and compressed tar framing must match the supported layout.
+The step never executes tasks or extracts archives. It allows up to 16
+exact IDs, 8 MiB compressed and 32 MiB expanded per archive, 32 MiB of
+uploads total and an eight-second network budget. The first network error
+or rejected write stops retries. If capacity stays low through job end,
+publication can still be lost. Keep required outputs in retained artifacts.
+
 ## Build-time reports
 
 Setup enables `TURBO_RUN_SUMMARY=true`. Its post step submits new `.turbo/runs`

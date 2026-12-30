@@ -16,6 +16,7 @@ export interface ReportState {
   directory: string;
   existing: string[];
   startedAt: number;
+  retryTasks?: string[];
 }
 // Native summaries include complete input maps and environment metadata that
 // are discarded below. Match the CLI's raw document limit without increasing
@@ -27,6 +28,7 @@ const maximumTasks = 4096;
 
 interface SummaryReader {
   openSummary?: (path: string, flags: number) => Promise<FileHandle>;
+  observe?: (source: Record<string, unknown>) => void;
 }
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -68,7 +70,7 @@ export async function startReport(
 
 export async function completedSummaries(
   state: ReportState,
-  { openSummary = open }: SummaryReader = {},
+  { openSummary = open, observe }: SummaryReader = {},
 ): Promise<Record<string, unknown>[]> {
   const root = await realpath(state.workspace);
   const directory = await realpath(state.directory);
@@ -182,6 +184,7 @@ export async function completedSummaries(
       Buffer.byteLength(JSON.stringify(summary)) + (summaries.length ? 1 : 0);
     if (requestBytes > maximumRequestBytes)
       throw new Error('Summary request byte limit exceeded');
+    observe?.(source);
     summaries.push(summary);
   }
   return summaries;

@@ -11,6 +11,8 @@ inputs:
     required: true
   cache-mode:
     description: Optional Turbo policy, read-only, read-write, or fresh. Unset preserves the existing policy.
+  retry-tasks:
+    description: Optional newline-separated task IDs for one missing-upload retry on trusted Linux main pushes. Requires unsigned Turbo 2.10.12 with default local cache and local:rw,remote:rw throughout.
   ttl-minutes:
     description: Credential lifetime, from 1 to 60 minutes.
     default: '30'

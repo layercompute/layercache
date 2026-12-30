@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { endpointURL, exchangeTurbo, fileCommand } from '../setup/main.mjs';
 import { startReport } from './reports.ts';
+import { retryTasks } from './retry.ts';
 
 interface Dependencies {
   fetcher?: typeof fetch;
@@ -24,6 +25,7 @@ export async function setupTurbo(
     .toLowerCase();
   const compatibility = (env.INPUT_COMPATIBILITY || '').trim();
   const cacheMode = env['INPUT_CACHE-MODE'] || '';
+  const tasks = retryTasks(env, cacheMode);
   const cachePolicies = new Map([
     ['read-only', 'local:rw,remote:r'],
     ['read-write', 'local:rw,remote:rw'],
@@ -61,6 +63,7 @@ export async function setupTurbo(
       env['INPUT_WORKING-DIRECTORY'] || '.',
       { endpoint: url.origin, project, compatibility },
     );
+    if (tasks.length) state.retryTasks = tasks;
   } catch {
     log(
       '::warning::Layer Cache Turbo summary collection could not be initialized; caching remains available.\n',

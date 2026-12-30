@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { appendFile } from 'node:fs/promises';
 import { endpointURL, exchangeTurbo } from '../setup/main.mjs';
 import { completedSummaries, object, type ReportState } from './reports.ts';
+import { canRetry, collectRetries, retryMissingUploads } from './retry.ts';
 
 interface Dependencies {
   fetcher?: typeof fetch;
@@ -45,7 +46,10 @@ export async function reportTurbo(
     if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/')
       throw new Error('Invalid endpoint');
     stage = 'collect';
-    const summaries = await completedSummaries(state);
+    const retries = canRetry(env, state)
+      ? collectRetries(state, env.GITHUB_SHA!)
+      : undefined;
+    const summaries = await completedSummaries(state, retries);
     if (!summaries.length) {
       log(
         'Layer Cache: no new Turbo summaries; no timing or hit-rate claim recorded.\n',
@@ -117,6 +121,24 @@ export async function reportTurbo(
         : 'build time saved unknown';
     const line = `${report.hits} hits / ${report.eligible} eligible tasks, ${report.misses} misses; ${savings}.`;
     log(`Layer Cache Turbo: ${line}\n`);
+    if (retries?.candidates.size) {
+      try {
+        const { recovered, present, skipped } = await retryMissingUploads(
+          state,
+          env.GITHUB_SHA!,
+          retries.candidates.values(),
+          auth.teamToken,
+          fetcher,
+        );
+        log(
+          `Layer Cache Turbo uploads: ${recovered} recovered, ${present} present, ${skipped} skipped.\n`,
+        );
+      } catch {
+        log(
+          '::warning::Layer Cache Turbo upload retry stopped. Build result is unchanged.\n',
+        );
+      }
+    }
     if (env.GITHUB_STEP_SUMMARY) {
       await appendFile(
         env.GITHUB_STEP_SUMMARY,
