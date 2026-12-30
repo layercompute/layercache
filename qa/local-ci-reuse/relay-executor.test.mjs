@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { plan, singleFlight } from "./relay-executor.mjs";
+import { plan, publishPending, singleFlight } from "./relay-executor.mjs";
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), "relay-test-"));
@@ -79,4 +79,17 @@ test("the wrapper rejects extra arguments, refs and shell syntax before bootstra
   const wrapper = fileURLToPath(new URL("./relay-managed-shared", import.meta.url));
   for (const args of [[], ["main"], ["a".repeat(39) + ";"], ["a".repeat(40), "extra"]])
     assert.equal(spawnSync(wrapper, args).status, 2);
+});
+
+test("retry interrupted publication on a local hit without refreshing the receipt", t => {
+  const file = join(temporary(t), "candidate");
+  writeFileSync(file, "first");
+  const puts = [];
+  const publish = () => puts.push(readFileSync(file, "utf8"));
+  assert.throws(() => publishPending(file, () => { throw new Error("507"); }), /507/);
+  publishPending(file, publish);
+  publishPending(file, publish);
+  writeFileSync(file, "new signed completion");
+  publishPending(file, publish);
+  assert.deepEqual(puts, ["first", "new signed completion"]);
 });

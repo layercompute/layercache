@@ -169,7 +169,10 @@ across local worktrees. A waiting process verifies the receipt itself.
 A failed producer leaves no success. Later requests can read published
 proof from other machines. Concurrent cold requests on separate hosts
 can still execute twice. A timeout or nonzero exit means run normally.
-An unavailable Team store does not invalidate a locally verified result.
+If publication fails, the next verified local hit retries the same signed
+bytes under the lock. A successful publication records the envelope digest
+locally. That marker only suppresses repeat uploads. It cannot authorize
+reuse, extend freshness or guarantee retention.
 
 To retire a pin, remove consumer enrollment first, stop new invocations
 and let active tasks finish. Only then remove the private state directory

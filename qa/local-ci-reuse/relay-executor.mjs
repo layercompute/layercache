@@ -133,6 +133,20 @@ export async function singleFlight(path, check, produce, wait = 1320) {
   }
 }
 
+// The acknowledgement is only a retry hint. It never authorizes reuse.
+// Called under the same per-task lock, after offline verification.
+export function publishPending(file, publish) {
+  const marker = file + ".published";
+  const digest = sha(readFileSync(file));
+  try {
+    if (readFileSync(marker, "utf8") === digest) return;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  publish();
+  writeFileSync(marker, digest, { mode: 0o600 });
+}
+
 async function run(dir, commit) {
   const config = JSON.parse(readFileSync(join(dir, "policy.json")));
   const { tree, task } = plan(config, commit);
@@ -160,7 +174,22 @@ async function run(dir, commit) {
     // Only the leader needs a network probe. After execution, the candidate
     // itself must verify, even if another producer published during the run.
     let fresh = false;
-    const verify = () => verified("verify", args) || (!fresh && verified("lookup", trust));
+    const verify = () => {
+      if (!verified("verify", args)) return !fresh && verified("lookup", trust);
+      try {
+        publishPending(file, () => {
+          try {
+            cli("publish", ...args);
+          } catch (error) {
+            // An immutable slot can already contain a verified publication.
+            if (!verified("lookup", trust)) throw error;
+          }
+        });
+      } catch {
+        console.error("Team publication unconfirmed. The next local hit will retry.");
+      }
+      return verified("verify", args);
+    };
     const source = await singleFlight(file + ".lock", verify, async () => {
       fresh = true;
       await execute(config, tree);
@@ -173,14 +202,6 @@ async function run(dir, commit) {
         rmSync(temp, { force: true });
       }
     });
-    if (source === "executed") {
-      try {
-        cli("publish", ...args);
-      } catch {
-        // Remote cache availability is independent of the test result.
-        console.error("Team publication unconfirmed. Verify availability separately.");
-      }
-    }
     console.log(JSON.stringify({ key, source, tree, shadow: true }));
   } finally {
     rmSync(expected, { force: true });
