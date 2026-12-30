@@ -44,6 +44,8 @@ jobs:
       - name: Prove successful local tasks restore in a fresh CI checkout
         if: steps.scope.outputs.mode != 'docs'
         run: |
+          node --test qa/local-ci-reuse/relay-executor.test.mjs
+          node qa/local-ci-reuse/receipt.mjs "$RUNNER_TEMP/layercache-local-ci-reuse"
           python3 qa/local-ci-reuse/run.py \
             --binary "$RUNNER_TEMP/layercache-local-ci-reuse" \
             --turbo "$GITHUB_WORKSPACE/qa/fixtures/local-ci-reuse/node_modules/.bin/turbo" \

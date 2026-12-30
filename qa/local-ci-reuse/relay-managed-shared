@@ -1,0 +1,12 @@
+#!/bin/sh
+# Install in the enrolled operator account's ~/.local/bin, outside Relay.
+set -eu
+case "${1-}" in
+  *[!0-9a-f]*|'') exit 2 ;;
+esac
+[ "$#" -eq 1 ] && [ "${#1}" -eq 40 ] || exit 2
+policy="$HOME/.config/layercache/relay-shadow-c105"
+cd "$policy"
+exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
+  "$policy/layercache" run --config "$HOME/.config/layercache/relay-ci-workspace.json" -- \
+  /usr/bin/node "$policy/relay-executor.mjs" "$policy" "$1"
