@@ -15,6 +15,7 @@ const identity = {
   task: "@phone-app/mobile#test:workflow:shared",
 };
 const command = ["pnpm", "--dir", "apps/mobile", "run", "test:workflow:shared"];
+const platform = "linux/amd64";
 const executor = "relay-managed-linux-amd64/shadow-c105-v1";
 const gitArgs = ["--no-replace-objects", "-c", "core.attributesFile=/dev/null"];
 const clean = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1" };
@@ -70,7 +71,7 @@ export function plan({ repo, image, base, reviewedPolicies = [] }, commit) {
     inputsSha256: digest("git-tree", tree),
     dependenciesSha256: digest("frozen-workspace", tree, file("pnpm-lock.yaml"), file("pnpm-workspace.yaml")),
     toolchainSha256: digest(image, file(".node-version"), file("mise.toml"), file("package.json")),
-    platform: "linux-amd64",
+    platform: platform.replace("/", "-"),
     policySha256: digest("clean-full-suite-v1", "CI=true", "PHONE_CI_VITEST_WORKERS=1",
       file("turbo.json"), file("apps/mobile/package.json"), file("apps/mobile/test/workflows/run.mjs")),
   } };
@@ -83,16 +84,25 @@ function completed(child) {
   });
 }
 
-async function execute({ repo, image }, tree) {
-  const archive = spawn("/usr/bin/git", [...gitArgs, "archive", "--format=tar", tree], {
-    cwd: repo, env: clean, stdio: ["ignore", "pipe", "inherit"], timeout: 120000,
-  });
-  const task = spawn("/usr/bin/docker", [
-    "run", "--rm", "-i", "--pull=never", "--network=none", "--cap-drop=ALL",
+export function dockerRunArgs(image, inspect = execFileSync) {
+  const actual = inspect("/usr/bin/docker", [
+    "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image,
+  ], { env: clean, encoding: "utf8", timeout: 10000 }).trim();
+  if (actual !== platform) throw new Error("Unqualified execution platform");
+  return [
+    "run", "--platform=" + platform, "--rm", "-i", "--pull=never", "--network=none", "--cap-drop=ALL",
     "--security-opt=no-new-privileges", "--pids-limit=384", "--memory=5g", "--cpus=1",
     "--env", "CI=true", "--env", "PHONE_CI_VITEST_WORKERS=1", image,
     "sh", "-ec", 'tar --no-same-owner -xf -; exec timeout -k 10s 1200s "$@"', "task", ...command,
-  ], { env: clean, stdio: ["pipe", 2, 2], timeout: 1350000 });
+  ];
+}
+
+async function execute({ repo, image }, tree) {
+  const args = dockerRunArgs(image);
+  const archive = spawn("/usr/bin/git", [...gitArgs, "archive", "--format=tar", tree], {
+    cwd: repo, env: clean, stdio: ["ignore", "pipe", "inherit"], timeout: 120000,
+  });
+  const task = spawn("/usr/bin/docker", args, { env: clean, stdio: ["pipe", 2, 2], timeout: 1350000 });
   await Promise.all([completed(archive), completed(task), pipeline(archive.stdout, task.stdin)]);
 }
 
@@ -188,12 +198,9 @@ async function run(dir, commit) {
       if (!verified("verify", args)) return !fresh && verified("lookup", trust);
       try {
         publishPending(file, () => {
-          try {
-            cli("publish", ...args);
-          } catch (error) {
-            // An immutable slot can already contain a verified publication.
-            if (!verified("lookup", trust)) throw error;
-          }
+          // A lookup could return an earlier completion for this key.
+          const result = JSON.parse(cli("publish", ...args));
+          if (result.published !== true || result.key !== key) throw new Error("PUT unconfirmed");
         });
       } catch {
         console.error("Team publication unconfirmed. The next local hit will retry.");

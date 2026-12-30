@@ -53,6 +53,8 @@ func TestReceiptTeamRoundTrip(t *testing.T) {
 	pin := write("pin", encode(map[string]string{"project": task.Project, "repository": task.Repository, "task": task.Task, "executor": "worker", "publicKey": b64(pub)}))
 	expected := write("plan", encode(task))
 	now := time.Now().UTC().Truncate(time.Second)
+	// Model a retry across a slot boundary, regardless of wall clock.
+	completed := now.Truncate(receiptInterval).Add(-time.Second)
 	body := encode(map[string]any{
 		"_type": "https://in-toto.io/Statement/v1", "predicateType": attest.TaskPredicateType,
 		"subject": []any{map[string]any{"name": task.Repository, "digest": map[string]string{"sha256": key}}},
@@ -62,7 +64,7 @@ func TestReceiptTeamRoundTrip(t *testing.T) {
 			Result    string    `json:"result"`
 			Completed time.Time `json:"completedAt"`
 			Expires   time.Time `json:"expiresAt"`
-		}{task, "worker", "success", now.Add(-time.Minute), now.Add(time.Minute)},
+		}{task, "worker", "success", completed, now.Add(time.Minute)},
 	})
 	const typ = "application/vnd.in-toto+json"
 	sig := ed25519.Sign(priv, publictrust.PreAuthEncoding(typ, body))
@@ -80,6 +82,9 @@ func TestReceiptTeamRoundTrip(t *testing.T) {
 		}
 		switch mode.Load() {
 		case "publish":
+			if r.URL.Path != "/v8/artifacts/"+receiptSlot(key, completed) {
+				t.Error("retry occupied a newer completion slot")
+			}
 			b, e := io.ReadAll(r.Body)
 			if e != nil || !bytes.Equal(b, data) || r.Method != "PUT" {
 				t.Error("invalid publication")
@@ -116,9 +121,9 @@ func TestReceiptTeamRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %v requests=%d stdout=%s", scenario, err, requests.Load(), out.String())
 		}
 	}
-	check("publish", "publish", true, 1, "--envelope", file)
+	check("publish", "publish", true, 1, "--envelope", file, "--max-age", "30m")
 	check("bad", "publish", false, 0, "--envelope", expected)
-	check("previous", "lookup", true, 2)
+	check("previous", "lookup", true, 2, "--max-age", "30m")
 	check("miss", "lookup", false, 2)
 	for _, scenario := range []string{"bad", "oversized", "forbidden"} {
 		check(scenario, "lookup", false, 1)

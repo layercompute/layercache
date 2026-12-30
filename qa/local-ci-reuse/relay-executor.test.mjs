@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { plan, publishPending, receiptCommand, singleFlight } from "./relay-executor.mjs";
+import { dockerRunArgs, plan, publishPending, receiptCommand, singleFlight } from "./relay-executor.mjs";
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), "relay-test-"));
@@ -43,7 +43,7 @@ test("failures, invalid evidence and wait timeouts never return reuse", async t 
   }), "executed");
 });
 
-test("only exact frozen inputs qualify, source changes select a new key", t => {
+function gitFixture(t) {
   const repo = temporary(t);
   const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "--quiet");
@@ -60,6 +60,11 @@ test("only exact frozen inputs qualify, source changes select a new key", t => {
   writeFileSync(join(repo, "scripts/ci/workspace.Dockerfile"), "image");
   const base = commit("apps/mobile/test/workflows/run.mjs");
   const config = { repo, base, image: "sha256:" + "a".repeat(64) };
+  return { config, base, git, commit };
+}
+
+test("only exact frozen inputs qualify, source changes select a new key", t => {
+  const { config, base, git, commit } = gitFixture(t);
   const expected = plan(config, base);
   const next = plan(config, commit("new.ts"));
   assert.notEqual(expected.task.inputsSha256, next.task.inputsSha256);
@@ -73,6 +78,21 @@ test("only exact frozen inputs qualify, source changes select a new key", t => {
   assert.notEqual(plan(config, revision).task.policySha256, expected.task.policySha256);
   assert.throws(() => plan(config, commit("pnpm-lock.yaml")), /Unqualified/);
   assert.throws(() => plan(config, commit(".gitattributes")), /Unsupported/);
+});
+
+test("inspect the pinned image and require its signed platform at launch", () => {
+  const image = "sha256:" + "a".repeat(64);
+  const args = dockerRunArgs(image, (docker, flags) => {
+    assert.equal(docker, "/usr/bin/docker");
+    assert.deepEqual(flags, ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image]);
+    return "linux/amd64\n";
+  });
+  assert.deepEqual(args.slice(0, 2), ["run", "--platform=linux/amd64"]);
+  assert.ok(args.includes(image));
+  for (const other of ["linux/arm64", "windows/amd64", ""]) {
+    assert.throws(() => dockerRunArgs(image, () => other), /platform/);
+  }
+  assert.throws(() => dockerRunArgs(image, () => { throw new Error("missing image"); }), /missing image/);
 });
 
 test("the wrapper rejects extra arguments, refs and shell syntax before bootstrapping", () => {
@@ -102,4 +122,34 @@ test("retry interrupted publication on a local hit without refreshing the receip
   writeFileSync(file, "new signed completion");
   publishPending(file, publish);
   assert.deepEqual(puts, ["first", "new signed completion"]);
+});
+
+test("an older verified Team result cannot acknowledge a failed PUT", t => {
+  const { config, base } = gitFixture(t);
+  const dir = temporary(t);
+  const key = "a".repeat(64);
+  const file = join(dir, "state", key + ".json");
+  mkdirSync(join(dir, "state"));
+  writeFileSync(file, "new local receipt");
+  writeFileSync(join(dir, "policy.json"), JSON.stringify(config));
+  writeFileSync(join(dir, "layercache"), `#!/bin/sh
+case " $* " in
+  *" receipt key "*) echo '${key}' ;;
+  *" receipt verify "*|*" receipt lookup "*) echo '{"verified":true,"key":"${key}"}' ;;
+  *" receipt publish "*)
+    echo attempt >> attempts
+    [ -f allow ] || exit 1
+    echo '{"published":true,"key":"${key}"}' ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o700 });
+  const script = fileURLToPath(new URL("./relay-executor.mjs", import.meta.url));
+  const hit = () => JSON.parse(execFileSync(process.execPath, [script, dir, base],
+    { cwd: dir, stdio: ["ignore", "pipe", "pipe"] })).source;
+  assert.equal(hit(), "reused");
+  assert.throws(() => readFileSync(file + ".published"), { code: "ENOENT" });
+  writeFileSync(join(dir, "allow"), "");
+  assert.equal(hit(), "reused");
+  assert.equal(hit(), "reused");
+  assert.equal(readFileSync(join(dir, "attempts"), "utf8"), "attempt\nattempt\n");
 });

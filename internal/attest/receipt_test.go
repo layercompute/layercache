@@ -94,15 +94,15 @@ func TestManagedTaskReceipt(t *testing.T) {
 	}
 	body := marshal(t, valid)
 	data := sign(body, priv)
-	if err := VerifyTask(data, trust, task, now, MaxTaskAge); err != nil {
-		t.Fatal(err)
+	if completed, err := VerifyTask(data, trust, task, now, MaxTaskAge); err != nil || !completed.Equal(valid.Predicate.CompletedAt) {
+		t.Fatal(completed, err)
 	}
 	if _, err := Verify(data, pub, example(), now, MaxAge); err == nil {
 		t.Fatal("task authorized a GitHub check")
 	}
 	reject := func(name string, candidate, pins []byte, age time.Duration) {
 		t.Helper()
-		if VerifyTask(candidate, pins, task, now, age) == nil {
+		if completed, err := VerifyTask(candidate, pins, task, now, age); err == nil || !completed.IsZero() {
 			t.Errorf("accepted %s", name)
 		}
 	}

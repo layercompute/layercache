@@ -87,11 +87,13 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	if err := attest.VerifyTask(data, pin, task, time.Now(), maxAge); err != nil {
+	completed, err := attest.VerifyTask(data, pin, task, time.Now(), maxAge)
+	if err != nil {
 		return err
 	}
 	if args[0] == "publish" {
-		err = client.Put(ctx, receiptSlot(key, time.Now()), artifact.Entry{Size: int64(len(data))}, bytes.NewReader(data))
+		// Delayed retries must never occupy a newer completion slot.
+		err = client.Put(ctx, receiptSlot(key, completed), artifact.Entry{Size: int64(len(data))}, bytes.NewReader(data))
 		if err != nil {
 			return err
 		}

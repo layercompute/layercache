@@ -118,7 +118,8 @@ verified key as offline verification, or exits nonzero with no verdict.
 
 The raw DSSE JSON is the entire body of a private Team artifact at
 `/v8/artifacts/lc-receipt-v1-<key>-<slot>`. The slot is Unix time divided
-by 900, rounded down, at publication. This rotates immutable keys every
+by 900, rounded down, at the verified signed completion time. Retrying
+unchanged bytes always targets the original slot. This rotates immutable keys every
 15 minutes. A reader tries the current slot and earlier slots overlapping
 the allowed age, at most five requests in four seconds. Only a 404 permits
 an older slot. No error, conflict, unavailable object, expired or malformed
@@ -134,8 +135,10 @@ A developer who administers the host can control its Docker daemon and
 signing identity. Never promote this observation pin to enforcement.
 
 1. On a clean reviewed Relay revision, build the dependency image with
-   `docker buildx build --load --target mac-workspace -f scripts/ci/workspace.Dockerfile -t relay-managed:reviewed .`.
-   Inspect and pin the image ID, Node and pnpm versions. The target name
+   `docker buildx build --platform=linux/amd64 --load --target mac-workspace -f scripts/ci/workspace.Dockerfile -t relay-managed:reviewed .`.
+   Inspect and pin the image ID, Node and pnpm versions. The supervisor
+   checks the image OS and architecture before streaming the tree and
+   explicitly requires Linux amd64 at launch. The target name
    refers to its original client. It contains the frozen Linux installation.
    Review the full shared test selection and dependency inputs on each change.
 2. Install the CLI as `layercache` and the supervisor as `relay-executor.mjs`
@@ -170,7 +173,7 @@ A failed producer leaves no success. Later requests can read published
 proof from other machines. Concurrent cold requests on separate hosts
 can still execute twice. A timeout or nonzero exit means run normally.
 If publication fails, the next verified local hit retries the same signed
-bytes under the lock. A successful publication records the envelope digest
+bytes under the lock. Only a successful PUT records the envelope digest
 locally. That marker only suppresses repeat uploads. It cannot authorize
 reuse, extend freshness or guarantee retention. Only lookup and publication
 acquire a scoped Team grant. Local verification of an acknowledged result
