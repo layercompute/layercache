@@ -61,6 +61,8 @@ Usage:
   layercache vm-route issue [options]
   layercache receipt key --expect FILE
   layercache receipt verify --expect FILE --trust FILE --envelope FILE [--max-age 1h]
+  layercache receipt lookup --expect FILE --trust FILE [--max-age 15m]
+  layercache receipt publish --expect FILE --trust FILE --envelope FILE [--max-age 15m]
   layercache attest key --expect FILE
   layercache attest verify --expect FILE --envelope FILE --public-key BASE64 [--max-age 24h]
   layercache run [--sync-team] [--sync-timeout DURATION] [options] -- COMMAND [ARG...]
@@ -131,7 +133,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "buildx":
 		return runBuildx(ctx, args[1:], stdout, stderr)
 	case "receipt":
-		return runReceipt(args[1:], stdout, stderr)
+		return runReceipt(ctx, args[1:], stdout, stderr)
 	case "attest":
 		return runAttest(args[1:], stdout, stderr)
 	case "run":

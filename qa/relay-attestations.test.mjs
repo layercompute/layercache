@@ -175,6 +175,8 @@ test("count unit-audio only on the current eight-vCPU runner", async () => {
 
 test("classify first-attempt misses per signed job without changing qualification", async () => {
   const reasons = [
+    "no pull request Check marker on this base and tree",
+    "no pull request Check marker is current and from this repository",
     "no pull request Check passed on the same base and files",
     "GitHub's test merge is not of this base, head and tree",
     "the pull request changed the Check workflow",
@@ -194,7 +196,7 @@ test("classify first-attempt misses per signed job without changing qualificatio
   misses[0].row = [misses[0].row, ...others.map(name => miss(11, "LayerCache answered 404", 1, name).row)];
   const { jobs } = await report([...batch(10), ...misses]);
   assert.deepEqual(jobs.fallow.missReasons, {
-    noMatchedBaseTree: 2, changedWorkflow: 1, jobNotRunOrPassed: 2,
+    missingCheckMarker: 1, invalidCheckMarker: 1, noMatchedBaseTree: 2, changedWorkflow: 1, jobNotRunOrPassed: 2,
     missingReceipt: 1, registryResponse: 1, githubMetadata: 1, githubIdentity: 1,
     lookupFailure: 1, policyWitness: 3,
   });

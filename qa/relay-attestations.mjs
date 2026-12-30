@@ -105,6 +105,8 @@ function stepsPassed(job, required) {
 // Relay's planner, registry and receipt verifier at beed4a7239. Keep log text
 // out of observations, including step names, HTTP statuses and error names.
 const missCategories = {
+  missingCheckMarker: reason => reason === "no pull request Check marker on this base and tree",
+  invalidCheckMarker: reason => reason === "no pull request Check marker is current and from this repository",
   noMatchedBaseTree: reason => reason === "no pull request Check passed on the same base and files" ||
     reason === "GitHub's test merge is not of this base, head and tree",
   changedWorkflow: reason => reason === "the pull request changed the Check workflow",

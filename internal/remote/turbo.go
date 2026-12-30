@@ -262,3 +262,9 @@ func (client *TurboClient) SetToken(token string) error {
 	client.tokenMu.Unlock()
 	return nil
 }
+
+// NewScopedTurboClient uses the compatibility already bound to the injected
+// Turbo grant. The gateway rejects requests without an authenticated selector.
+func NewScopedTurboClient(baseURL, token string) (*TurboClient, error) {
+	return newTurboClient(baseURL, token, "", Timeouts{})
+}

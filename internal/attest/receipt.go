@@ -83,37 +83,37 @@ func (t Task) Key() (string, error) {
 }
 
 // VerifyTask requires an operator pin supplied separately from the candidate.
-// Its result is scoped to one task and cannot authorize a GitHub check.
-func VerifyTask(data, trust []byte, expected Task, now time.Time, maxAge time.Duration) error {
+// It returns the signed completion time only after checking the entire task.
+func VerifyTask(data, trust []byte, expected Task, now time.Time, maxAge time.Duration) (time.Time, error) {
 	key, err := expected.Key()
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	var pin taskTrust
 	if decode(trust, &pin) != nil || pin.Project != expected.Project || pin.Repository != expected.Repository ||
 		pin.Task != expected.Task || !taskLabel(pin.Executor) {
-		return errors.New("missing or mismatched managed task trust")
+		return time.Time{}, errors.New("missing or mismatched managed task trust")
 	}
 	public, err := base64.StdEncoding.Strict().DecodeString(pin.PublicKey)
 	if err != nil || len(public) != ed25519.PublicKeySize || strings.ContainsAny(pin.PublicKey, "\r\n") {
-		return errors.New("invalid managed executor public key")
+		return time.Time{}, errors.New("invalid managed executor public key")
 	}
 	body, err := verifyEnvelope(data, public)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	var s taskStatement
 	if decode(body, &s) != nil || s.Type != statementType || s.PredicateType != TaskPredicateType ||
 		len(s.Subject) != 1 || s.Subject[0].Name != expected.Repository || len(s.Subject[0].Digest) != 1 ||
 		s.Subject[0].Digest["sha256"] != key || !reflect.DeepEqual(s.Predicate.Task, expected) ||
 		s.Predicate.Executor != pin.Executor || s.Predicate.Result != "success" {
-		return errors.New("receipt does not match the required managed task")
+		return time.Time{}, errors.New("receipt does not match the required managed task")
 	}
 	p := s.Predicate
 	if maxAge <= 0 || maxAge > MaxTaskAge || p.CompletedAt.IsZero() || p.CompletedAt.After(now) ||
 		p.CompletedAt.Location() != time.UTC || p.ExpiresAt.Location() != time.UTC ||
 		!now.Before(p.ExpiresAt) || p.ExpiresAt.After(p.CompletedAt.Add(MaxTaskAge)) || !now.Before(p.CompletedAt.Add(maxAge)) {
-		return errors.New("managed task receipt outside freshness window")
+		return time.Time{}, errors.New("managed task receipt outside freshness window")
 	}
-	return nil
+	return p.CompletedAt, nil
 }

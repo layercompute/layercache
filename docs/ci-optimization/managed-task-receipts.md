@@ -1,7 +1,7 @@
 # Verify one managed task before dispatch
 
-This offline CLI checks a candidate for one task. It has no signer, configured
-executors, registry or scheduling authority. [GitHub check evidence](check-attestations.md)
+The CLI checks a candidate for one task offline or through Team storage.
+It has no signing command, built-in trust pins or scheduling authority. [GitHub check evidence](check-attestations.md)
 keeps its existing issuer, policy and verifier. Neither format qualifies the other.
 
 ## Planner contract
@@ -95,3 +95,125 @@ It tests the CLI and negative controls. It does not provision a trusted
 executor or qualify any live task for reuse. Before enabling even one
 task, coordinate with its CI owner, provision an isolated supervisor and
 compare shadow results with fresh executions.
+
+## Share a signed candidate through Team storage
+
+Run these commands in a trusted process with a scoped LayerCache Turbo
+grant. Use the same project and compatibility profile on both sides.
+The publisher needs write access. The consumer only needs read access.
+
+```sh
+layercache receipt publish --expect expected.json --trust executor.json \
+  --envelope candidate.json --max-age 15m
+layercache receipt lookup --expect expected.json --trust executor.json --max-age 15m
+```
+
+The client uses the operator's `TURBO_API`, `TURBO_TEAM` and `TURBO_TOKEN`
+from `layercache run`. The project must match the expectation. The gateway
+gets compatibility from the grant. These values must never come from the
+task under test. Publication verifies the candidate before sending it.
+A successful PUT says only that the endpoint accepted the bytes. Check
+availability independently from another process. A lookup returns the same
+verified key as offline verification, or exits nonzero with no verdict.
+
+The raw DSSE JSON is the entire body of a private Team artifact at
+`/v8/artifacts/lc-receipt-v1-<key>-<slot>`. The slot is Unix time divided
+by 900, rounded down, at the verified signed completion time. Retrying
+unchanged bytes always targets the original slot. This rotates immutable keys every
+15 minutes. A reader tries the current slot and earlier slots overlapping
+the allowed age, at most five requests in four seconds. Only a 404 permits
+an older slot. No error, conflict, unavailable object, expired or malformed
+candidate is proof. Freshness is checked after transfer against the signed
+completion time. The transport is untrusted and cannot confer authority.
+
+## Relay observation producer on Linux
+
+The [supervisor](../../qa/local-ci-reuse/relay-executor.mjs) accepts a
+single locally available Git commit through the [enrolled host wrapper](../../qa/local-ci-reuse/relay-managed-shared).
+This is an opt-in observation lane. It cannot replace a required CI job.
+A developer who administers the host can control its Docker daemon and
+signing identity. Never promote this observation pin to enforcement.
+
+1. On a clean reviewed Relay revision, build the dependency image with
+   `docker buildx build --platform=linux/amd64 --load --target mac-workspace -f scripts/ci/workspace.Dockerfile -t relay-managed:reviewed .`.
+   Inspect and pin the image ID, Node and pnpm versions. The supervisor
+   checks the image OS and architecture before streaming the tree and
+   explicitly requires Linux amd64 at launch. The target name
+   refers to its original client. It contains the frozen Linux installation.
+   Review the full shared test selection and dependency inputs on each change.
+2. Install the CLI as `layercache` and the supervisor as `relay-executor.mjs`
+   in a private 0700 directory at `~/.config/layercache/relay-shadow-c105`.
+   Install the wrapper in `~/.local/bin`. The existing Relay CI workspace
+   profile stays in `~/.config/layercache/relay-ci-workspace.json`.
+   Set `policy.json` in the private directory to an object containing
+   `repo` (absolute Relay path), `base` (reviewed 40-character commit)
+   and `image` (immutable sha256 ID). Never run the wrapper with sudo.
+   An optional `reviewedPolicies` array allows a reviewed tooling-only
+   transition that leaves the pinned image valid. Each object must give
+   the exact Git blob IDs for all three paths `mise.toml`, `turbo.json`
+   and `scripts/ci/workspace.Dockerfile`. No combination can override
+   lockfiles, package manifests or the actual runner. The new Git tree
+   still gets a different key.
+3. Generate a dedicated Ed25519 PKCS8 PEM at `executor.pem` outside the
+   checkout, mode 0600. Install `pin.json` with the public trust fields
+   above and executor `relay-managed-linux-amd64/shadow-c105-v1`. Supply
+   only the public pin and image digest to the independent observer.
+4. Run `relay-managed-shared "$commit"` twice concurrently. Count the
+   actual suite starts. Expect one execution and one verified reuse.
+   Compare the key with Relay's independently derived plan and check Team
+   lookup separately. A modified runner, lockfile, unsupported archive entry
+   or missing policy must fail before execution and produce no verdict.
+
+The supervisor streams a Git tree into a fresh offline container with no
+host mounts. It passes only the fixed command and test environment. It
+rejects symlinks, submodules, node_modules and archive attribute overrides.
+A Linux file lock in the operator directory serializes equal task keys
+across local worktrees. A waiting process verifies the receipt itself.
+A failed producer leaves no success. Later requests can read published
+proof from other machines. Concurrent cold requests on separate hosts
+can still execute twice. A timeout or nonzero exit means run normally.
+If publication fails, the next verified local hit retries the same signed
+bytes under the lock. Only a successful PUT records the envelope digest
+locally. That marker only suppresses repeat uploads. It cannot authorize
+reuse, extend freshness or guarantee retention. Only lookup and publication
+acquire a scoped Team grant. Local verification of an acknowledged result
+works offline.
+
+To retire a pin, remove consumer enrollment first, stop new invocations
+and let active tasks finish. Only then remove the private state directory
+and unneeded image. Never delete a lock inode with live waiters. Keep the
+observation identity separate from any independently operated production
+executor. Production rollout needs fresh comparisons and negative controls
+in the real CI planner.
+
+## Live Relay observation on December 30, 2026
+
+Two simultaneous requests for [Relay 2d123edc](https://github.com/relayphone/relay/commit/2d123edc3047e8e3b87d08a370cfe6d056d347c0)
+on the same Linux host started one offline container. The seven groups
+reported 1,854 passes and 63 existing skips, matching the group counts
+of a separate fresh run on [49fd46f](https://github.com/relayphone/relay/commit/49fd46fc87eca5fdbea38f7efd5d28607d4e5d41).
+The waiter verified the local result after 851.9 seconds. This saved one
+execution. Both callers waited for the cold suite.
+
+- The image ID was `sha256:e97dedbbcd6bb2f3b43af62940d8169494045fc2326eaa4030e6f9768cac06e4`.
+- The receipt key was `460c7697988e936bfaf65c63105b7ad6095212c9c29a5be7c938dde029869789`.
+  Completion was 15:35:25 UTC with expiry at 15:50:25 UTC.
+- The first wrapper exited nonzero after a successful suite because Team
+  publication returned HTTP 507 under host disk pressure. Removing build
+  stages from this trial restored write capacity without changing the
+  reserve. The original signed bytes reached Team storage on retry.
+- Three lookups with an existing grant took 286, 262 and 202 ms. Relay's
+  [independent Node observer](https://github.com/relayphone/relay/pull/5628)
+  verified the receipt at age 133.8 seconds. Shortening allowed age to one
+  nanosecond, changing the dependency digest or changing the executor pin
+  each yielded no verdict.
+- With authorization deferred until network access, three local hits took
+  223, 210 and 216 ms. Two Team lookups including grant acquisition took
+  1,093 and 816 ms. The latter crossed the 15:45 UTC slot boundary.
+
+The separate main check audit from 08:45:36 to 15:25 UTC inspected 19
+runs among 32 pushes. Twelve were cancelled and one was pending. Each
+check had 16 misses without a matching landed check marker. Tooling and
+Fallow each had two agreements, unit had one, and desktop and unit-audio
+had none. No disagreements were observed. No check met the ten-comparison
+target. The shared mobile trial does not count toward those totals.
