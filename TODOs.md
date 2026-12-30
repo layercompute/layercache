@@ -346,6 +346,13 @@ records the proposal; implementation and actual-device savings remain open.
   enabling routine use.
 
 - [ ] **Qualify test-result reuse before runner allocation.**
+  December 30, LayerCache and Relay CI owners. Avoid redispatching a
+  freshly completed mobile workflow task. Qualify an opt-in verifier
+  against an independently pinned managed executor. Require exact task
+  inputs, dependency closure, argv, toolchain, platform and policy. Prove
+  mismatches and untrusted results fall back to fresh execution. Leave
+  GitHub check issuance and enforcement unchanged.
+
   December 26, LayerCache portal and LayerFleet control plane. Let team
   administrators connect individual existing projects through a selected
   GitHub App installation. Verify the numeric identities and obtain one
