@@ -278,11 +278,15 @@ records the proposal; implementation and actual-device savings remain open.
   lost the worker during tests. The streak reset to zero. The [Linux
   Hermes check](docs/evidence/relay-simulator-20261230.md#exact-hermes-bytecode-on-linux)
   verified byte-identical output on [Relay #5569](https://github.com/relayphone/relay/pull/5569).
-  Qualify the new embed on an accepted source, including a changed JS
-  input and the fresh suite on each run.
-  Fleet owns preparation latency and incremental uploads across a JS change.
-  Keep reuse opt-in until ten consecutive gates meet all three timing
-  targets with fresh tests.
+  December 30, LayerCache QA and Relay CI. [Mac evidence](docs/evidence/relay-simulator-20261230.md#metro-and-hermes-on-the-owned-mac)
+  on [ceaa00180a](https://github.com/relayphone/relay/commit/ceaa00180acfda19262dffcbf609595bffecb792)
+  qualified [ten consecutive gates](docs/evidence/relay-simulator-20261230.md#warm-qualification-on-ceaa00180a)
+  with 137 fresh passes each. The slowest restore took 27.211 s, the
+  longest preparation 17.115 s and the longest gate 180 s. Enabled
+  `RELAY_IOS_SIMULATOR_PRODUCTS=1` and verified the setting on GitHub.
+  Verify automatic selection and a changed JS digest on a live OTA gate.
+  Fleet owns [overlapping range reads](https://github.com/layercompute/layerfleet/pull/405)
+  and measuring bytes transferred across a JS change.
 
 - [ ] **Show 30 days of project usage by default.** December 26, dashboard
   owner. Use retained reports and execution inventory over the same period.
