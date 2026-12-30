@@ -161,3 +161,100 @@ Replay 27 saved 95.84% of the app payload in each direction and passed
 all three time limits. Its test job read the app in 139 ms and XCTest
 in 219 ms. Replay 28 reset the streak even though restore and preparation
 both met their targets. Keep the opt-in until ten consecutive gates pass.
+
+## December 30 follow-up
+
+[LayerFleet #403](https://github.com/layercompute/layerfleet/commit/003948912ea3878646e0b9a91ec2819a8f273fc4)
+removed the write under the prior lease's XCTest key and moved the new
+lease's optional SSD write alongside app work. A confirmed R2 retention
+is still required. The writer has 20 seconds and shares the lifetime of
+the staged archive. The worker now reports the phase, outcome, elapsed
+time and HTTP status when available. Loopback coverage included an HTTP
+507 and a blocked request interrupted at cleanup. Linux passed 2,928 tests
+and skipped 19. The Mac passed 1,201 tests.
+[Production publication](https://github.com/layercompute/layerfleet/actions/runs/52690921226)
+completed at 06:11:51 UTC. Both public origins served the same CLI and
+worker. The idle Mac adopted the release at 06:17:48 UTC. Its worker
+matched both builds at
+SHA-256 `4ed173a981f0ce42c5b98ec2145f7f79b1864821482d5e0ce664cfc64179c695`.
+
+[Relay #5569](https://github.com/relayphone/relay/pull/5569) changes how
+the standalone embed retains Metro transforms. The Linux experiment used
+[Relay 62654bd](https://github.com/relayphone/relay/commit/62654bdfc9)
+with the change applied, Node 24.24.0, two Metro workers and Expo's
+production iOS export before Hermes, with minification disabled. The two
+stores generated identical bundles and 119 identical assets. The bundle
+SHA-256 was `b62d543d5efcfc0333093bfb777736549c09e3529d5267db81c3c9f163425b30`.
+Changing the public API URL produced a fresh bundle containing the new
+URL. The packed store uses two files for the 5,711 entries.
+
+| Metro bundling time in seconds | Expo file store | Packed store |
+| --- | ---: | ---: |
+| Cold | 48.642 | 48.507 |
+| First warm | 3.115 | 2.819 |
+| Second warm | 2.923 | 2.518 |
+| Warm with a new temporary directory | 3.013 | 2.452 |
+
+After [the publication fix](https://github.com/relayphone/relay/commit/d0c781d20524d9939fa01f38840f8b66b6ed4f57),
+a new cold and warm pair took 43.573 and 2.660 seconds with the same
+bundle and asset digests. The 28 focused tests covered an interrupted
+save, a failed index write, a wrong key and damaged bytes.
+
+These figures cover Metro on Linux. A replay of the December 29 source
+still uses the old Metro configuration. Only an accepted source containing
+the change can qualify the new configuration on the Mac.
+
+## Owned Mac after the XCTest write change
+
+[Replay 34](https://github.com/relayphone/relay/actions/runs/52693575897)
+passed in **209 seconds**. Artifact 18217885157 verified both remote hits,
+matching digests, a fresh xcresult, all 137 passes and a successful
+read-only recheck. The build restored in 7.141 s and refreshed in
+40.165 s, including 38.846 s preparing JS. The worker compiled and linked
+no native products. It uploaded 2,121,620 of 50,947,022 app bytes.
+
+The initial XCTest lookup returned HTTP 404 in 4 ms. After R2 retention
+the SSD write returned 200 in 1.019 s. The app write returned 200 in
+0.977 s. Both archives were local during testing. Retrieving and unpacking
+them took 1.800 s. The worker deleted the simulator and cleaned the lease
+at 06:21:58 UTC. This write also fit the previous three-second limit.
+Its success does not establish why earlier writes failed.
+
+[Replay 35](https://github.com/relayphone/relay/actions/runs/52694270004)
+confirmed cross-run reuse. The XCTest seed opened in 2.129 s. The app
+used the verified SSD seed and R2 ranges in 6.726 s. The worker made
+no full archive downloads. Both outputs were local for the test job.
+The optional XCTest write returned 200 in 4.886 s, longer than the old
+budget. The app write took 1.087 s. Setup took 23.493 s, and the total
+restore including retained XCTest reached 31.426 s. The refresh took
+175.155 s, including 169.280 s of JS preparation. Samples showed the
+Hermes process running for at least 116 s under memory pressure.
+
+The [test job](https://github.com/relayphone/relay/actions/runs/52694270004/job/163078189114)
+lost the worker during execution. Artifact 18217562308 contains a successful
+build and the expected JS and XCTest archive hashes, but no test result
+or xcresult. The 869 s gate failed. The CLI reported release at 06:38:15
+UTC, the simulator was removed at 06:38:22, and the same worker version
+returned with zero leases by 06:39:18. This resets the streak to **0/10**.
+
+## Exact Hermes bytecode on Linux
+
+The [Hermes change](https://github.com/relayphone/relay/commit/4d31543785d204f81f476ed869b2bc0ac98f2792)
+uses the same private scope and successful refresh or qualification as
+the Metro store. The wrapper only accepts the standard Release invocation
+without a source map. Metro regenerates JS and assets. The cache binds the
+compiler bytes, platform, architecture, flags, input name and exact JS to
+the bytecode with SHA-256. It also checks the Hermes header, length and
+embedded source hash. The existing app checks and signing still run.
+
+The pinned Linux compiler from hermes-compiler 260318099.0.4 produced
+25,854,632 bytes with SHA-256
+`0855f4e8fa0cd84435090169ab7ab313fa37b9bbad3af0f80065a8635453d7d0`.
+An uncached compile took 66.748 s, a cold fill took 81.732 s and a warm
+restore after exporting in a new directory took 0.248 s. All three files
+matched byte for byte. Changing the public API URL forced a fresh 68.552 s
+compile with SHA-256
+`371106c8fa069eab8913998bdbfc2d4390fd9f0d29d1cf8ed0db0de9d208b1e9`.
+These are individual measurements of the compiler step. The speedup only
+applies to identical JS. All 45 simulator and setup tests passed, including
+changes to the compiler, source map flags, corruption and compiler failure.
