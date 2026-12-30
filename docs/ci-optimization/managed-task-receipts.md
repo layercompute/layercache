@@ -172,7 +172,9 @@ can still execute twice. A timeout or nonzero exit means run normally.
 If publication fails, the next verified local hit retries the same signed
 bytes under the lock. A successful publication records the envelope digest
 locally. That marker only suppresses repeat uploads. It cannot authorize
-reuse, extend freshness or guarantee retention.
+reuse, extend freshness or guarantee retention. Only lookup and publication
+acquire a scoped Team grant. Local verification of an acknowledged result
+works offline.
 
 To retire a pin, remove consumer enrollment first, stop new invocations
 and let active tasks finish. Only then remove the private state directory

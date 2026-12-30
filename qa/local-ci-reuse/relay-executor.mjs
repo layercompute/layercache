@@ -147,6 +147,13 @@ export function publishPending(file, publish) {
   writeFileSync(marker, digest, { mode: 0o600 });
 }
 
+// An acknowledged local hit needs neither a Team credential nor a network round trip.
+export function receiptCommand(dir, verb, expected, args) {
+  const command = [join(dir, "layercache"), "receipt", verb, "--expect", expected, ...args];
+  if (verb === "key" || verb === "verify") return command;
+  return [command[0], "run", "--config", join(dir, "..", "relay-ci-workspace.json"), "--", ...command];
+}
+
 async function run(dir, commit) {
   const config = JSON.parse(readFileSync(join(dir, "policy.json")));
   const { tree, task } = plan(config, commit);
@@ -155,9 +162,12 @@ async function run(dir, commit) {
   const expected = join(state, task.inputsSha256 + "." + process.pid + ".json");
   writeFileSync(expected, JSON.stringify(task), { mode: 0o600, flag: "wx" });
   try {
-    const cli = (verb, ...args) => execFileSync(join(dir, "layercache"), [
-      "receipt", verb, "--expect", expected, ...args,
-    ], { timeout: 6000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const cli = (verb, ...args) => {
+      const [program, ...flags] = receiptCommand(dir, verb, expected, args);
+      return execFileSync(program, flags, {
+        timeout: 8000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    };
     const key = cli("key");
     if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("Unexpected key");
     const file = join(state, key + ".json");

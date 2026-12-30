@@ -8,5 +8,4 @@ esac
 policy="$HOME/.config/layercache/relay-shadow-c105"
 cd "$policy"
 exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
-  "$policy/layercache" run --config "$HOME/.config/layercache/relay-ci-workspace.json" -- \
   /usr/bin/node "$policy/relay-executor.mjs" "$policy" "$1"

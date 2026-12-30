@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { plan, publishPending, singleFlight } from "./relay-executor.mjs";
+import { plan, publishPending, receiptCommand, singleFlight } from "./relay-executor.mjs";
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), "relay-test-"));
@@ -79,6 +79,16 @@ test("the wrapper rejects extra arguments, refs and shell syntax before bootstra
   const wrapper = fileURLToPath(new URL("./relay-managed-shared", import.meta.url));
   for (const args of [[], ["main"], ["a".repeat(39) + ";"], ["a".repeat(40), "extra"]])
     assert.equal(spawnSync(wrapper, args).status, 2);
+});
+
+test("only remote operations acquire a scoped Team grant", () => {
+  const cli = "/operator/pin/layercache";
+  for (const verb of ["key", "verify", "lookup", "publish"]) {
+    const cmd = [cli, "receipt", verb, "--expect", "task.json", "--example"];
+    const prefix = ["lookup", "publish"].includes(verb)
+      ? [cli, "run", "--config", "/operator/relay-ci-workspace.json", "--"] : [];
+    assert.deepEqual(receiptCommand("/operator/pin", verb, "task.json", ["--example"]), [...prefix, ...cmd]);
+  }
 });
 
 test("retry interrupted publication on a local hit without refreshing the receipt", t => {
