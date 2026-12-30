@@ -269,8 +269,17 @@ records the proposal; implementation and actual-device savings remain open.
   also reused the app after 142.847 s of JS preparation and passed all
   137 tests in a 457 s gate. Through 04:36:47 UTC, 17 of 22 attempts
   reused both products. One met all three targets.
-  The current streak was zero. Trace the missing XCTest SSD writes and
-  measure JS preparation and setup separately on the next verified run.
+  The current streak was zero. December 30 follow-up, Fleet and LayerCache
+  qualification owners. Replays 31–33 fetched the same 52,614,019-byte XCTest
+  archive again during testing. [Fleet #403](https://github.com/layercompute/layerfleet/commit/003948912ea3878646e0b9a91ec2819a8f273fc4)
+  overlapped the verified SSD fill with app work. [Replay 34](https://github.com/relayphone/relay/actions/runs/52693575897)
+  met all three targets in 209 s with 137 passes. [Replay 35](https://github.com/relayphone/relay/actions/runs/52694270004)
+  confirmed cross-run reads and a successful 4.886 s XCTest write, then
+  lost the worker during tests. The streak reset to zero. The [Linux
+  Hermes check](docs/evidence/relay-simulator-20261230.md#exact-hermes-bytecode-on-linux)
+  verified byte-identical output on [Relay #5569](https://github.com/relayphone/relay/pull/5569).
+  Qualify the new embed on an accepted source, including a changed JS
+  input and the fresh suite on each run.
   Fleet owns preparation latency and incremental uploads across a JS change.
   Keep reuse opt-in until ten consecutive gates meet all three timing
   targets with fresh tests.
@@ -459,7 +468,11 @@ records the proposal; implementation and actual-device savings remain open.
   [Relay's audio routing](https://github.com/relayphone/relay/commit/3d00a2fcf144b3321a927510558f3ee57c97fd23)
   now permits Agent37 on the first attempt. Only the exact Celesto XL
   label qualifies under the current audio policy. Keep Agent37 results
-  separate and require independent qualification. Correlate
+  separate and require independent qualification. From 04:43:33 to
+  06:36:26 UTC on December 30 the same report found 19 pushes through
+  [100636b](https://github.com/relayphone/relay/commit/100636b6cdaf6a2d588d0324591e2a5bbf90418f).
+  Thirteen were cancelled and two pending. All four completed observations
+  lacked a base and tree match. No new agreements qualified. Correlate
   the next eligible registry miss with operator logs. Keep public responses
   empty and fresh execution intact.
 
