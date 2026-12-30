@@ -305,6 +305,12 @@ class Experiment:
             payload = response.read()
         return {"sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload)}
 
+    def verify_receipts(self):
+        repository = pathlib.Path(__file__).resolve().parents[2]
+        self.execute(["node", "--test", "qa/local-ci-reuse/relay-executor.test.mjs"], repository)
+        self.execute(["node", "qa/local-ci-reuse/receipt.mjs", self.args.binary], repository)
+        self.evidence["managedTaskReceiptChecks"] = "passed"
+
     def exercise(self):
         self.evidence["turboVersion"] = self.execute([self.args.turbo, "--version"]).stdout.strip()
         self.evidence["nodeVersion"] = self.execute(["node", "--version"]).stdout.strip()
@@ -313,6 +319,8 @@ class Experiment:
             raise AssertionError("acceptance requires the pinned Turbo 2.10.12 client")
         if self.evidence["pnpmVersion"] != "10.34.5":
             raise AssertionError("acceptance requires the pinned pnpm 10.34.5 client")
+        if sys.platform == "linux" and not self.args.allow_legacy_conflict_pins:
+            self.verify_receipts()
         self.template()
         producer = self.clone("producer")
         team = self.setup("team", producer, role="team")
