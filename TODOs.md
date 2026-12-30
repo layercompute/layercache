@@ -376,6 +376,16 @@ records the proposal; implementation and actual-device savings remain open.
   lookups including authorization and [Relay planner qualification](https://github.com/relayphone/relay/pull/5628).
   Required checks still execute. No main CI savings attributed yet.
 
+  December 30 [review fixes](https://github.com/layercompute/layercache/commit/cb687949b7568752903aa7aaebcef624775def2e).
+  Reproduced a delayed PUT consuming a later slot and an older lookup
+  suppressing retry. The [Team test](internal/cli/receipt_store_test.go)
+  and [supervisor tests](qa/local-ci-reuse/relay-executor.test.mjs)
+  cover both cases and the Linux amd64 image check. The installed candidate
+  passed the platform probe. The host then returned below the 8 GiB reserve.
+  The operator archived the trial image and verified a live Team write and
+  identical readback. Missing images yield no verdict. Restore the exact
+  image on a host with capacity before the next cold run.
+
   December 26, LayerCache portal and LayerFleet control plane. Let team
   administrators connect individual existing projects through a selected
   GitHub App installation. Verify the numeric identities and obtain one
