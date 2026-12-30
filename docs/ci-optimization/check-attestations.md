@@ -11,6 +11,9 @@ cloud portal for one project. The planner controls observation and reuse
 separately. The registry uses a dedicated namespace in a bounded instance
 of the [artifact store](../../internal/artifact/store.go).
 
+For isolated task-level qualification, see [managed task receipts](managed-task-receipts.md).
+Those receipts cannot authorize this GitHub gate.
+
 ## Count live Relay agreements
 
 Use Node 22+, an authenticated GitHub CLI with Relay Actions and contents

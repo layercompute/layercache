@@ -126,14 +126,9 @@ func Verify(data []byte, public ed25519.PublicKey, expected Expected, now time.T
 	if err != nil {
 		return Predicate{}, err
 	}
-	var env publictrust.Envelope
-	if len(public) != ed25519.PublicKeySize || decode(data, &env) != nil || env.PayloadType != payloadType || len(env.Signatures) != 1 || env.Signatures[0].KeyID != "sha256:"+hash(public) {
-		return Predicate{}, errors.New("invalid CI attestation envelope or untrusted key")
-	}
-	body, err := base64.StdEncoding.Strict().DecodeString(env.Payload)
-	sig, sigErr := base64.StdEncoding.Strict().DecodeString(env.Signatures[0].Sig)
-	if err != nil || sigErr != nil || strings.ContainsAny(env.Payload+env.Signatures[0].Sig, "\r\n") || !ed25519.Verify(public, publictrust.PreAuthEncoding(payloadType, body), sig) {
-		return Predicate{}, errors.New("invalid CI attestation signature")
+	body, err := verifyEnvelope(data, public)
+	if err != nil {
+		return Predicate{}, err
 	}
 	var s statement
 	if decode(body, &s) != nil || s.Type != statementType || s.PredicateType != PredicateType || len(s.Subject) != 1 ||
@@ -146,6 +141,21 @@ func Verify(data []byte, public ed25519.PublicKey, expected Expected, now time.T
 		return Predicate{}, errors.New("CI attestation outside freshness window")
 	}
 	return p, nil
+}
+
+// Only the signature format is shared. Each verifier must enforce its own
+// predicate type, identity and freshness after authentication.
+func verifyEnvelope(data []byte, public ed25519.PublicKey) ([]byte, error) {
+	var env publictrust.Envelope
+	if len(public) != ed25519.PublicKeySize || decode(data, &env) != nil || env.PayloadType != payloadType || len(env.Signatures) != 1 || env.Signatures[0].KeyID != "sha256:"+hash(public) {
+		return nil, errors.New("invalid CI attestation envelope or untrusted key")
+	}
+	body, err := base64.StdEncoding.Strict().DecodeString(env.Payload)
+	sig, sigErr := base64.StdEncoding.Strict().DecodeString(env.Signatures[0].Sig)
+	if err != nil || sigErr != nil || strings.ContainsAny(env.Payload+env.Signatures[0].Sig, "\r\n") || !ed25519.Verify(public, publictrust.PreAuthEncoding(payloadType, body), sig) {
+		return nil, errors.New("invalid CI attestation signature")
+	}
+	return body, nil
 }
 
 func (p Predicate) fresh(now time.Time, maxAge time.Duration) bool {

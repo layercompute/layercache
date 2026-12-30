@@ -346,6 +346,22 @@ records the proposal; implementation and actual-device savings remain open.
   enabling routine use.
 
 - [ ] **Qualify test-result reuse before runner allocation.**
+  December 30, LayerCache and Relay CI owners. Avoid redispatching a
+  freshly completed mobile workflow task. Qualify an opt-in verifier
+  against an independently pinned managed executor. Require exact task
+  inputs, dependency closure, argv, toolchain, platform and policy. Prove
+  mismatches and untrusted results fall back to fresh execution. Leave
+  GitHub check issuance and enforcement unchanged.
+  The [offline CLI](internal/cli/receipt.go) and [verifier](internal/attest/receipt.go)
+  passed [negative controls](internal/attest/receipt_test.go). The
+  [Node fixture](qa/local-ci-reuse/receipt.mjs) ran 15 tests, verified one
+  result and rejected all five invalid CLI cases with Go 1.26.11 and
+  Node 24.13.0 on Linux amd64. Relay CI independently matched the key
+  and verified a synthetic mobile receipt for [cf60676](https://github.com/relayphone/relay/commit/cf60676db84c43c61e603a73030147c11a98f81d)
+  against CLI source `9bcd5d2` with a dummy image digest. Ten negative
+  controls failed closed. [Provisioning and observation](docs/ci-optimization/managed-task-receipts.md)
+  remain open. No live authority or runner savings claimed.
+
   December 26, LayerCache portal and LayerFleet control plane. Let team
   administrators connect individual existing projects through a selected
   GitHub App installation. Verify the numeric identities and obtain one
