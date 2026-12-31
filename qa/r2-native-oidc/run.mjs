@@ -10,7 +10,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { exchangeTurbo } from '../../action/setup/auth.ts';
 
 export const compatibility = 'linux-x64-node24.13.0-turbo2.10.12-pnpm10.34.5-r2-native-v1';
-const fixtureRevision = '170582ba6caccb5f5dcdf60171d8d65196075993';
+export const fixtureRevision = '170582ba6caccb5f5dcdf60171d8d65196075993';
 const fixtureFiles = ['.gitignore', 'dependency.json', 'package.json', 'packages/app/fixture.json',
   'packages/app/package.json', 'packages/app/task.mjs', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json'];
 const fixtureDigest = '5ad4043e643204cef74cf9254189e5576c7cb0f90ee0b3cbc0ef6c8c90485ca8';
@@ -56,30 +56,37 @@ export function prepare(cfg, env) {
   check(git(['rev-parse', 'HEAD']).stdout.trim() === env.GITHUB_SHA, 'checkout-source-mismatch');
   check(execute('pnpm', ['--version'], env.GITHUB_WORKSPACE, env).stdout.trim() === '10.34.5', 'wrong-pnpm-version');
   check(!existsSync(cfg.workspace) && !existsSync(cfg.counter) && !existsSync(cfg.output), 'owned-scratch-already-exists');
-  const fixture = join(env.GITHUB_WORKSPACE, 'qa/fixtures/local-ci-reuse');
+  prepareWorkspace(env.GITHUB_WORKSPACE, cfg.workspace, env);
+  writeFileSync(env.GITHUB_OUTPUT, `compatibility=${compatibility}\n`, { flag: 'a', mode: 0o600 });
+}
+
+export function prepareWorkspace(repo, workspace, env) {
+  const fixture = join(repo, 'qa/fixtures/local-ci-reuse');
   const actual = fixtureFiles.map(name => `${name}\0${sha256(readFileSync(join(fixture, name)))}\n`).join('');
   check(sha256(actual) === fixtureDigest, 'pinned-fixture-mismatch');
-  mkdirSync(cfg.workspace, { mode: 0o700 });
+  mkdirSync(workspace, { mode: 0o700 });
   for (const name of fixtureFiles) {
-    const target = join(cfg.workspace, name);
+    const target = join(workspace, name);
     mkdirSync(resolve(target, '..'), { recursive: true, mode: 0o700 });
     copyFileSync(join(fixture, name), target);
   }
   for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=LayerCache QA',
     '-c', 'user.email=qa@example.invalid', 'commit', '-q', '-m', 'Pinned native fixture']]) {
-    check(execute('git', args, cfg.workspace, env).status === 0, 'fixture-git-setup-failed');
+    check(execute('git', args, workspace, env).status === 0, 'fixture-git-setup-failed');
   }
-  writeFileSync(env.GITHUB_OUTPUT, `compatibility=${compatibility}\n`, { flag: 'a', mode: 0o600 });
 }
 
-export function assertAuthority(token, cfg, env, profile = compatibility) {
-  let claims;
+export function capabilityClaims(token) {
   try {
     const parts = token.split('.');
     check(parts.length === 3 && parts[0] === 'lc2' && token.length <= 32768 &&
       parts.slice(1).every(part => /^[A-Za-z0-9_-]+$/.test(part)), 'invalid-capability');
-    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
   } catch { throw new Error('invalid-capability'); }
+}
+
+export function assertAuthority(token, cfg, env, profile = compatibility) {
+  const claims = capabilityClaims(token);
   check(claims.project === cfg.project && claims.integration === 'turbo' && claims.compatibility === profile &&
     claims.repository === env.GITHUB_REPOSITORY.toLowerCase() && claims.ref === env.GITHUB_REF &&
     claims.defaultRef === cfg.defaultRef && claims.sourceCommit === env.GITHUB_SHA &&
@@ -90,7 +97,7 @@ export function assertAuthority(token, cfg, env, profile = compatibility) {
   // reads/publication and the denied reader PUT establish server acceptance.
 }
 
-export async function observe(origin, token, requester = requestHTTPS) {
+export async function observe(origin, token, requester = requestHTTPS, clientToken = token) {
   const rows = [], pending = new Set(), upstreams = new Set(), replies = new Set();
   const server = createServer((request, response) => {
     let url;
@@ -99,7 +106,7 @@ export async function observe(origin, token, requester = requestHTTPS) {
       url = new URL(request.url, origin);
       check(url.origin === origin && /^\/v8\/artifacts\/(?:status|events|[a-f0-9]{16,64})$/.test(url.pathname) &&
         ['GET', 'HEAD', 'PUT', 'POST'].includes(request.method), 'invalid-native-url');
-      check(request.headers.authorization === `Bearer ${token}`, 'wrong-native-token');
+      check(request.headers.authorization === `Bearer ${clientToken}`, 'wrong-native-token');
     } catch { request.resume(); response.writeHead(400).end(); return; }
     const name = url.pathname.split('/').at(-1), artifact = /^[a-f0-9]{16,64}$/.test(name);
     const row = { method: request.method, kind: artifact ? 'artifact' : name, artifact,
@@ -142,8 +149,10 @@ export async function observe(origin, token, requester = requestHTTPS) {
       reply.once('end', () => {
         if (row.failed) return;
         row.completeMs = performance.now() - started;
-        row.digestVerified = row.method === 'GET' && row.artifact && row.status === 200 &&
-          reply.headers['x-layercache-digest'] === `sha256:${digest.digest('hex')}`;
+        if (row.method === 'GET' && row.artifact && row.status === 200) {
+          row.archiveSHA256 = digest.digest('hex');
+          row.digestVerified = reply.headers['x-layercache-digest'] === `sha256:${row.archiveSHA256}`;
+        }
         finish(false);
       });
       reply.once('error', () => { finish(true); response.destroy(); });
@@ -163,10 +172,13 @@ export async function observe(origin, token, requester = requestHTTPS) {
       row.status = 502; finish(true);
       if (!response.headersSent) response.writeHead(502).end(); else response.destroy();
     });
+    const upload = artifact && row.method === 'PUT' ? createHash('sha256') : null;
     request.on('data', chunk => {
+      upload?.update(chunk);
       row.uploadBytes += chunk.length;
       if (row.uploadBytes > 8 << 20) { finish(true); upstream.destroy(); request.destroy(); }
     });
+    if (upload) request.once('end', () => { row.archiveSHA256 = upload.digest('hex'); });
     request.once('aborted', () => upstream.destroy());
     request.pipe(upstream);
   });
@@ -219,20 +231,9 @@ export function httpSummary(rows, mode) {
     summedCompleteMs: rows.reduce((n, row) => n + row.completeMs, 0) };
 }
 
-export async function qualify(cfg, env, { requester = requestHTTPS, exchanger = exchangeTurbo } = {}) {
-  check(env.TURBO_API === cfg.origin && env.TURBO_TEAM === cfg.project && env.TURBO_TOKEN, 'pinned-action-environment-required');
-  assertAuthority(env.TURBO_TOKEN, cfg, env);
-  const turbo = join(env.GITHUB_WORKSPACE, 'qa/fixtures/local-ci-reuse/node_modules/.bin/turbo');
-  check(execute(turbo, ['--version'], cfg.workspace, env).stdout.trim() === '2.10.12', 'wrong-turbo-version');
-  const observer = await observe(cfg.origin, env.TURBO_TOKEN, requester);
-  const evidence = { schemaVersion: 'r2-native-oidc-v1', passed: false, mode: cfg.mode, checkedAt: new Date().toISOString(),
-    sourceRevision: env.GITHUB_SHA, fixtureRevision, nodeVersion: process.version, turboVersion: '2.10.12',
-    pnpmVersion: '10.34.5', issuedAuthority: cfg.mode === 'producer' ? 'write' : 'read', scenarios: [],
-    limits: ['Synthetic real native Turbo fixture, not an application benchmark or monthly cost evidence.',
-      'Remote artifact bodies and request times are observed at a loopback relay to public HTTPS; they are not provider bytes or pure bandwidth.',
-      'Overlapping request durations are summed separately from complete native command wall time.',
-      'Optional evictable cache acceptance; required retained application handoffs stay on GitHub artifacts.'] };
+export function nativeScenarios({ cfg, env, turbo, observer, scenarios, signal }) {
   const baseEnv = { PATH: env.PATH, HOME: env.HOME, ...(env.TMPDIR ? { TMPDIR: env.TMPDIR } : {}),
+    ...(env.XDG_CONFIG_HOME ? { XDG_CONFIG_HOME: env.XDG_CONFIG_HOME } : {}),
     CI: 'true', NO_COLOR: '1', TURBO_TELEMETRY_DISABLED: '1', TURBO_DAEMON: 'false',
     TURBO_API: observer.origin, TURBO_TEAM: cfg.project, TURBO_TOKEN: env.TURBO_TOKEN,
     EXECUTION_COUNTER: cfg.counter, TEST_PROFILE: cfg.profile };
@@ -246,27 +247,36 @@ export async function qualify(cfg, env, { requester = requestHTTPS, exchanger = 
     check(document.tasks?.length === 2, 'unexpected-native-plan');
     return document.tasks.map(task => ({ task: task.taskId, nativeKey: task.hash })).sort((a, b) => a.task.localeCompare(b.task));
   };
-  let baseline;
+  const baseline = keys(cfg.profile);
   async function run(name, { profile = cfg.profile, executed = 2, hit = false, cache = 'local:,remote:r', fail = false, sameKeys = false } = {}) {
+    signal?.throwIfAborted();
     for (const directory of ['packages/app/dist', 'packages/app/.test']) rmSync(join(cfg.workspace, directory), { recursive: true, force: true });
     const runs = join(cfg.workspace, '.turbo/runs');
     const before = new Set(existsSync(runs) ? readdirSync(runs) : []), startCounter = count(), httpStart = observer.rows.length;
     const expected = keys(profile), started = performance.now();
-    let result;
+    // execFile's signal option rejects before Turbo finishes flushing its
+    // summary. Terminate the wrapper and wait for close before removing files.
+    const command = promisify(execFile)(turbo, ['run', ...(fail ? ['test'] : ['build', 'test']), '--summarize', `--cache=${cache}`],
+      { cwd: cfg.workspace, env: { ...baseEnv, TEST_PROFILE: profile }, encoding: 'utf8',
+        timeout: 60_000, maxBuffer: 2 << 20 });
+    const interrupt = () => command.child.kill('SIGTERM');
+    signal?.addEventListener('abort', interrupt, { once: true });
+    let status;
     try {
-      const output = await promisify(execFile)(turbo, ['run', ...(fail ? ['test'] : ['build', 'test']), '--summarize', `--cache=${cache}`],
-        { cwd: cfg.workspace, env: { ...baseEnv, TEST_PROFILE: profile }, encoding: 'utf8',
-          timeout: 60_000, maxBuffer: 2 << 20 });
-      result = { status: 0, stdout: output.stdout };
+      await command;
+      status = 0;
     } catch (error) {
       check(Number.isInteger(error.code), 'bounded-command-failed');
-      result = { status: error.code, stdout: String(error.stdout || '') };
+      status = error.code;
+    } finally {
+      signal?.removeEventListener('abort', interrupt);
     }
+    signal?.throwIfAborted();
     const commandMs = performance.now() - started;
     const observationStart = performance.now();
     await observer.settle();
     const observationMs = performance.now() - observationStart;
-    check(result.status === (fail ? 7 : 0), 'native-command-result-mismatch');
+    check(status === (fail ? 7 : 0), 'native-command-result-mismatch');
     const fresh = readdirSync(runs).filter(name => name.endsWith('.json') && !before.has(name));
     check(fresh.length === 1, 'missing-native-summary');
     const tasks = taskSummary(JSON.parse(readFileSync(join(runs, fresh[0]), 'utf8')));
@@ -281,15 +291,20 @@ export async function qualify(cfg, env, { requester = requestHTTPS, exchanger = 
     }
     check(!existsSync(join(cfg.workspace, '.turbo/cache')), 'filesystem-task-cache-created');
     if (cache === 'local:,remote:r' || fail) check(http.artifactPUTs === 0, 'unexpected-artifact-publication');
-    if (hit) check(http.verifiedArchiveGETs === 2, 'missing-exact-remote-archives');
-    else {
+    if (hit) {
+      const reads = exchanges.filter(row => row.digestVerified && row.downloadBytes > 0);
+      check(http.artifactGETMisses === 0 && reads.length === tasks.length &&
+        tasks.every(task => reads.some(row => row.nativeKey === task.nativeKey)),
+        'missing-exact-remote-archives');
+    } else {
       const misses = exchanges.filter(row => row.artifact && row.method === 'GET' && row.status === 404);
       check(misses.length === tasks.length && new Set(misses.map(row => row.nativeKey)).size === tasks.length &&
         tasks.every(task => misses.some(row => row.nativeKey === task.nativeKey)), 'native-miss-not-observed');
     }
     if (name === 'cold-writer') {
       const publications = exchanges.filter(row => row.artifact && row.method === 'PUT');
-      check(publications.length === 2 && publications.every(row => row.status === 200), 'native-publication-not-acknowledged');
+      check(publications.length === tasks.length && tasks.every(task => publications.some(row =>
+        row.nativeKey === task.nativeKey && row.status === 200 && row.uploadBytes > 0)), 'native-publication-not-acknowledged');
     }
     const outputs = [];
     if (!fail) for (const task of ['build', 'test']) {
@@ -299,13 +314,29 @@ export async function qualify(cfg, env, { requester = requestHTTPS, exchanger = 
       check(bytes.equals(Buffer.from(expectedBytes)), 'native-output-digest-mismatch');
       outputs.push({ task, bytes: bytes.length, sha256: sha256(bytes) });
     }
-    evidence.scenarios.push({ name, exitCode: result.status, commandMs, observationMs, executedTasks: executed, tasks, outputs, http });
+    scenarios.push({ name, exitCode: status, commandMs, observationMs, executedTasks: executed, tasks, outputs, http });
     // The action's post hook reports only the baseline under its original
     // compatibility. Controls deliberately use other native inputs/namespaces.
     if (!['cold-writer', 'independent-reader'].includes(name)) rmSync(join(runs, fresh[0]));
   }
+  return { run, input, baseEnv };
+}
+
+export async function qualify(cfg, env, { requester = requestHTTPS, exchanger = exchangeTurbo } = {}) {
+  check(env.TURBO_API === cfg.origin && env.TURBO_TEAM === cfg.project && env.TURBO_TOKEN, 'pinned-action-environment-required');
+  assertAuthority(env.TURBO_TOKEN, cfg, env);
+  const turbo = join(env.GITHUB_WORKSPACE, 'qa/fixtures/local-ci-reuse/node_modules/.bin/turbo');
+  check(execute(turbo, ['--version'], cfg.workspace, env).stdout.trim() === '2.10.12', 'wrong-turbo-version');
+  const observer = await observe(cfg.origin, env.TURBO_TOKEN, requester);
+  const evidence = { schemaVersion: 'r2-native-oidc-v1', passed: false, mode: cfg.mode, checkedAt: new Date().toISOString(),
+    sourceRevision: env.GITHUB_SHA, fixtureRevision, nodeVersion: process.version, turboVersion: '2.10.12',
+    pnpmVersion: '10.34.5', issuedAuthority: cfg.mode === 'producer' ? 'write' : 'read', scenarios: [],
+    limits: ['Synthetic real native Turbo fixture, not an application benchmark or monthly cost evidence.',
+      'Remote artifact bodies and request times are observed at a loopback relay to public HTTPS; they are not provider bytes or pure bandwidth.',
+      'Overlapping request durations are summed separately from complete native command wall time.',
+      'Optional evictable cache acceptance; required retained application handoffs stay on GitHub artifacts.'] };
   try {
-    baseline = keys(cfg.profile);
+    const { run, input, baseEnv } = nativeScenarios({ cfg, env, turbo, observer, scenarios: evidence.scenarios });
     if (cfg.mode === 'producer') await run('cold-writer', { cache: 'local:,remote:rw' });
     else {
       await run('independent-reader', { hit: true, executed: 0, sameKeys: true });
