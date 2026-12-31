@@ -45,6 +45,16 @@ records the proposal; implementation and actual-device savings remain open.
   27.3 with fresh DerivedData and native CAS. These results cover local
   reuse only. Native retention stays client-managed. No hosted deployment.
 
+  January 1, [#187](https://github.com/layercompute/layercache/pull/187).
+  The M1 daemon PATH restored is-number 7.0.0 offline via pnpm 10.34.10
+  and `mise exec -- npm`. The pinned npm alone uses its own default.
+  In a separate reproduction of the native Actions environment with
+  Node 24.11.1, two clean homes and workspaces shared only the repository
+  stores. Offline npm ci restored pnpm 10.34.5, then a frozen offline
+  pnpm install produced the same package digest. All seven native stores
+  reported zero inspection issues. A scheduled Actions replay after the
+  signed worker rollout remains a separate LayerFleet qualification.
+
 - [ ] **Start the Xcode adapter promptly on a warm SSD.** December 31,
   LayerCache Local Cache owner. LayerFleet hit the five-second startup
   deadline on 24 of 87 simulator builds on one Mac. Measure reopening a

@@ -298,6 +298,13 @@ take precedence over native configuration files. Use the client's explicit
 CLI option or supply the variable before starting mise to select another
 store. Keep the pnpm store on the checkout volume for efficient imports.
 
+LayerFleet's per-user daemon and native Actions jobs have different
+environments. On the daemon PATH, a pnpm shim loads mise but the bundled
+npm can bypass it. Use `mise exec -- npm config get cache` to check the
+mise setting. Native Actions jobs use a fresh home and repository-specific
+stores. Keep those explicit paths and the job's pinned toolchain. Do not
+import the Mac user's home or credentials into the job.
+
 Yarn 4 with its global cache enabled ignores `YARN_CACHE_FOLDER`. To
 opt in on a new account, first check `yarn config get cacheFolder` in the
 Yarn 4 environment. If the default path below is absent, link only the
