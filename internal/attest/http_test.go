@@ -240,26 +240,38 @@ func TestOneObservedGateSupportsIndependentChecks(t *testing.T) {
 			t.Fatal("incorrect immutable planner binding on receipt hit")
 		}
 	}
-	page.Jobs[2].Steps[0].Conclusion = "skipped"
-	api[jobsPath] = string(marshal(t, page))
 	var logs bytes.Buffer
 	r.diagnostics.writer.Wait()
 	r.diagnostics.logger = log.New(&logs, "", 0)
-	for range 3 {
-		req := httptest.NewRequest("POST", ResolvePath, bytes.NewReader(marshal(t, second)))
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, req)
-		if w.Code != 404 || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatal("skipped step on a stored receipt must return an opaque miss")
+	opaqueMiss := func(expected Expected, result string) {
+		t.Helper()
+		api[jobsPath] = string(marshal(t, page))
+		for range 3 {
+			req := httptest.NewRequest("POST", ResolvePath, bytes.NewReader(marshal(t, expected)))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			server.ServeHTTP(w, req)
+			if w.Code != 404 || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s must return an opaque miss", result)
+			}
 		}
+		line := regexp.MustCompile(`^check_attestation_resolve check="typecheck" result=` + result + ` deadline=false oidc_ms=[0-9]+ evidence_ms=[0-9]+ load_ms=0 store_ms=0 total_ms=[0-9]+$`)
+		r.diagnostics.writer.Wait()
+		if strings.Count(logs.String(), "\n") != 1 || !line.MatchString(strings.TrimSpace(logs.String())) {
+			t.Fatalf("expected one bounded %s diagnostic, got %q", result, logs.String())
+		}
+		logs.Reset()
 	}
-	line := regexp.MustCompile(`check_attestation_resolve check="typecheck" result=step deadline=false oidc_ms=[0-9]+ evidence_ms=[0-9]+ load_ms=0 store_ms=0 total_ms=[0-9]+$`)
-	r.diagnostics.writer.Wait()
-	if strings.Count(logs.String(), "\n") != 1 || !line.MatchString(strings.TrimSpace(logs.String())) {
-		t.Fatal("expected one bounded operator step diagnostic")
-	}
+	// A stored receipt must still match the approved PR runner. Never log the label.
+	page.Jobs[2].Labels = []string{"private-runner"}
+	opaqueMiss(second, "runner_labels")
+	page.Jobs[2].Labels = p.Labels[second.Check]
+	changed := second
+	changed.ToolchainSHA256 = hash([]byte("other toolchain"))
+	opaqueMiss(changed, "toolchain")
+	page.Jobs[2].Steps[0].Conclusion = "skipped"
+	opaqueMiss(second, "step")
 	if _, err := r.Resolve(ctx, token, e, time.Hour); err != nil {
 		t.Fatal("unrelated eligible check lost", err)
 	}
