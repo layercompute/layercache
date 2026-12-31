@@ -285,10 +285,12 @@ layercache storage inspect --path "$native_root"
 The only mise file written is `conf.d/layercache.toml` under
 `MISE_CONFIG_DIR` (default `$XDG_CONFIG_HOME/mise` or `~/.config/mise`).
 Use a new shell, a mise shim or `mise exec` to pick up the defaults.
-If `MISE_GLOBAL_CONFIG_FILE` is set, check `mise exec -- pnpm store path`
-after applying. The integration requires a mise version that still loads
-global drop-ins alongside the selected file. Applying writes the settings
-without running mise or changing your selected file.
+Preview and apply require global drop-in discovery. They reject
+`MISE_GLOBAL_CONFIG_FILE` and its legacy alias `MISE_CONFIG_FILE`, an
+enabled `MISE_NO_CONFIG`, or a matching `MISE_IGNORED_CONFIG_PATHS`.
+A project under your home directory can discover the file through its
+parent directories even if jobs elsewhere cannot. Verify the effective
+store from the same directory and environment as the job.
 Select tool versions independently, for example with
 `mise exec node@24 pnpm@10 -- pnpm store path`.
 

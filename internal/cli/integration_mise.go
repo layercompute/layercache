@@ -92,8 +92,8 @@ func runMiseIntegration(ctx context.Context, args []string, stdout, stderr io.Wr
 	if integrationParentRedirected(target) {
 		return fmt.Errorf("refusing to use a redirected mise drop-in directory at %s", filepath.Dir(target))
 	}
-	if os.Getenv("MISE_GLOBAL_CONFIG_FILE") != "" {
-		fmt.Fprintln(stderr, "MISE_GLOBAL_CONFIG_FILE is set. This integration requires global conf.d discovery. Check the effective store with mise exec -- pnpm store path.")
+	if err := validateMiseDiscovery(target); err != nil {
+		return err
 	}
 	root := filepath.Join(cfg.DataDir, nativestores.Directory)
 	contents, err := miseStores(root)
@@ -152,4 +152,43 @@ func runMiseIntegration(ctx context.Context, args []string, stdout, stderr io.Wr
 		"integration": "mise", "preview": !*apply, "changed": changed, "path": target, "nativeRoot": root,
 		"content": string(contents), "artifactQuotaApplies": false,
 	}, fmt.Sprintf("mise %s (preview=%t, changed=%t)\n%sNative stores use their own retention outside the artifact quota.", target, !*apply, changed, contents))
+}
+
+// A project below HOME can discover the drop-in through its ancestor search
+// even when a single-file override has disabled global discovery. Jobs outside
+// that tree must be able to find it too.
+func validateMiseDiscovery(target string) error {
+	for _, key := range []string{"MISE_GLOBAL_CONFIG_FILE", "MISE_CONFIG_FILE"} {
+		if os.Getenv(key) != "" {
+			return fmt.Errorf("%s selects a single file; mise integration requires global conf.d discovery", key)
+		}
+	}
+	switch strings.ToLower(os.Getenv("MISE_NO_CONFIG")) {
+	case "1", "true", "yes", "y", "on":
+		return errors.New("MISE_NO_CONFIG disables mise configuration discovery")
+	}
+	for _, path := range filepath.SplitList(os.Getenv("MISE_IGNORED_CONFIG_PATHS")) {
+		if path == "" {
+			continue
+		}
+		if path == "~" || strings.HasPrefix(path, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(home, strings.TrimPrefix(path[1:], "/"))
+		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		ignored, err := resolveThroughExistingAncestor(absolute)
+		if err != nil {
+			return fmt.Errorf("resolve MISE_IGNORED_CONFIG_PATHS: %w", err)
+		}
+		if rel, err := filepath.Rel(ignored, target); err == nil && filepath.IsLocal(rel) {
+			return errors.New("MISE_IGNORED_CONFIG_PATHS excludes the LayerCache mise drop-in")
+		}
+	}
+	return nil
 }

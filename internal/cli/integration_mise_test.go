@@ -166,22 +166,42 @@ func TestMiseIntegrationLeavesRedirectedParentsAlone(t *testing.T) {
 	}
 }
 
-func TestMiseIntegrationReportsGlobalFileOverride(t *testing.T) {
+func TestMiseIntegrationRejectsDisabledDiscovery(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"MISE_GLOBAL_CONFIG_FILE", "custom.toml"},
+		{"MISE_CONFIG_FILE", "custom.toml"},
+		{"MISE_NO_CONFIG", "1"},
+		{"MISE_NO_CONFIG", "true"},
+		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/mise"},
+		{"MISE_IGNORED_CONFIG_PATHS", "/other:~/.config/mise/conf.d/layercache.toml"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			cfg, data := setupLocalConfig(t)
+			home := filepath.Dir(cfg)
+			base := filepath.Join(home, ".config", "mise")
+			t.Setenv("HOME", home)
+			t.Setenv("MISE_CONFIG_DIR", base)
+			t.Setenv(tc.key, tc.value)
+			args := []string{"integration", "mise", "--config", cfg, "--json"}
+			for _, invocation := range [][]string{args, append(args, "--apply")} {
+				if _, _, err := callCLI(invocation...); err == nil || !strings.Contains(err.Error(), tc.key) {
+					t.Fatalf("expected discovery error for %s, got %v", tc.key, err)
+				}
+			}
+			for _, path := range []string{base, filepath.Join(data, "native-stores")} {
+				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("unexpected filesystem change at %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMiseIntegrationAllowsUnrelatedIgnorePaths(t *testing.T) {
 	cfg, _ := setupLocalConfig(t)
-	base := filepath.Dir(cfg)
-	t.Setenv("MISE_CONFIG_DIR", filepath.Join(base, "mise"))
-	override := filepath.Join(base, "custom.toml")
-	t.Setenv("MISE_GLOBAL_CONFIG_FILE", override)
-	if err := os.WriteFile(override, []byte("# user"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, flag := range []string{"--json", "--apply"} {
-		_, warning := runCLI(t, "integration", "mise", "--config", cfg, flag)
-		if !strings.Contains(warning, "MISE_GLOBAL_CONFIG_FILE") || !strings.Contains(warning, "mise exec -- pnpm store path") {
-			t.Fatalf("missing discovery guidance: %s", warning)
-		}
-	}
-	if contents, err := os.ReadFile(override); err != nil || string(contents) != "# user" {
-		t.Fatalf("changed selected global file: %v", err)
-	}
+	base := filepath.Join(filepath.Dir(cfg), "mise")
+	t.Setenv("MISE_CONFIG_DIR", base)
+	t.Setenv("MISE_NO_CONFIG", "false")
+	t.Setenv("MISE_IGNORED_CONFIG_PATHS", base+"-other:"+filepath.Join(base, "conf.d", "other.toml"))
+	runCLI(t, "integration", "mise", "--config", cfg, "--apply")
 }
