@@ -298,6 +298,22 @@ take precedence over native configuration files. Use the client's explicit
 CLI option or supply the variable before starting mise to select another
 store. Keep the pnpm store on the checkout volume for efficient imports.
 
+Yarn 4 with its global cache enabled ignores `YARN_CACHE_FOLDER`. To
+opt in on a new account, first check `yarn config get cacheFolder` in the
+Yarn 4 environment. If the default path below is absent, link only the
+archive directory. Leave an existing directory or link untouched.
+
+```sh
+mkdir -p "$native_root/yarn/berry-cache" "$HOME/.yarn/berry"
+if [ ! -e "$HOME/.yarn/berry/cache" ] && [ ! -L "$HOME/.yarn/berry/cache" ]; then
+  ln -s "$native_root/yarn/berry-cache" "$HOME/.yarn/berry/cache"
+fi
+```
+
+This optional link is managed separately. Before deleting the store,
+verify its target with `readlink` and remove only the link with `unlink`.
+Keep global plugins and project-specific PnP loaders in their own locations.
+
 Native clients control validation, format and retention. These local
 stores are outside the artifact quota and free-space admission checks.
 Storage inspection reports them separately. No background cleanup,
