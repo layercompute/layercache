@@ -43,6 +43,26 @@ function miss(i, reason, attempt = 1, check = "fallow") {
   return s;
 }
 
+function audioSample(i, prLabel, mainLabel, signed = true) {
+  const s = sample(i);
+  s.job.name = s.row.check = "unit-audio";
+  s.job.labels = [mainLabel];
+  s.job.steps = [
+    step("Check native resource gates and audio verification"),
+    step("Verify upstream celld and build completed-request retirement repair"),
+    step("Build the Worker bundle used by the release image"),
+    step("Prove the Worker on celld with real room audio"),
+  ];
+  if (!signed) s.row = { ...miss(i, "LayerCache answered 404", 1, "unit-audio").row, run: i };
+  s.pr = { ...s.run, id: i, event: "pull_request", head_branch: "topic", head_sha: "b".repeat(40) };
+  const common = { run_id: i, head_branch: s.pr.head_branch, head_sha: s.pr.head_sha };
+  s.prJobs = [
+    { ...s.gate, ...common, id: 20000 + i, steps: [step("Full PR " + "c".repeat(40))] },
+    { ...structuredClone(s.job), ...common, id: 30000 + i, labels: [prLabel] },
+  ];
+  return s;
+}
+
 async function report(samples, total, files = () => ["actions", "node", "package", "lock"]) {
   const runs = [...new Map(samples.map(s => [s.run.id, s.run])).values()];
   let calls = 0;
@@ -52,7 +72,12 @@ async function report(samples, total, files = () => ["actions", "node", "package
     if (path.startsWith("actions/workflows/check.yml/runs?event=push&branch=main&")) {
       return { total_count: total ?? runs.length, workflow_runs: runs };
     }
-    for (const { run, gate, job, row, unavailable } of samples) {
+    for (const { run, gate, job, row, unavailable, pr, prJobs, pulls } of samples) {
+      if (pulls && path === `commits/${run.head_sha}/pulls?per_page=2`) return pulls;
+      if (pr && path === `actions/runs/${pr.id}`) return pr;
+      if (pr && path === `actions/runs/${pr.id}/attempts/1/jobs?per_page=100`) {
+        return { total_count: prJobs.length, jobs: prJobs };
+      }
       if (path === `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`) {
         const jobs = job ? [gate, job] : [gate];
         return { total_count: jobs.length, jobs };
@@ -156,21 +181,140 @@ test("misses, omissions, reduced work, incompatible runners and stale toolchains
   assert.deepEqual(fallow.gaps, { miss: 1, enforced: 1, unavailable: 1, incompatibleRunner: 1, incompleteSteps: 3 });
 });
 
-test("count unit-audio only on the current eight-vCPU runner", async () => {
-  const samples = batch(2);
-  for (const { job, row } of samples) {
-    job.name = row.check = "unit-audio";
-    job.steps = [
-      step("Check native resource gates and audio verification"),
-      step("Verify upstream celld and build completed-request retirement repair"),
-      step("Build the Worker bundle used by the release image"),
-      step("Prove the Worker on celld with real room audio"),
-    ];
+const xl = "celesto-xl", agent = "relay-agent37-4x";
+
+test("audio accepts the resolver's exact Check paths, including the associated PR merge ref", async () => {
+  const paths = ["", "@main", "@refs/heads/main", "@refs/pull/42/merge"];
+  const samples = paths.map((suffix, i) => {
+    const s = audioSample(i + 1, xl, xl);
+    s.pr.path += suffix;
+    return s;
+  });
+  const s = samples[3];
+  s.pr.pull_requests = []; // GitHub can remove the association from a merged run.
+  s.pulls = [{ number: 42, merged_at: since, merge_commit_sha: s.run.head_sha,
+    head: { repo: repository, sha: s.pr.head_sha, ref: s.pr.head_branch }, base: { repo: repository, ref: "main" } }];
+  const result = await report(samples);
+  assert.equal(result.jobs["unit-audio"].current, 4);
+  assert.equal(result.calls, 2 + 4 * samples.length + 1);
+  for (const pulls of [[], [...s.pulls, ...s.pulls], [{ ...s.pulls[0], number: 43 }],
+    [{ ...s.pulls[0], merge_commit_sha: s.pr.head_sha }],
+    [{ ...s.pulls[0], head: { ...s.pulls[0].head, sha: s.run.head_sha } }]]) {
+    const audio = (await report([{ ...s, pulls }])).jobs["unit-audio"];
+    assert.deepEqual(audio.gaps, { unverifiedRunner: 1 });
   }
-  samples[1].job.labels = ["celesto-xl"];
-  const audio = (await report(samples)).jobs["unit-audio"];
-  assert.deepEqual(audio.evidence.map(e => e.job), [samples[1].job.id]);
-  assert.deepEqual(audio.gaps, { incompatibleRunner: 1 });
+});
+
+test("audio rejects other workflow files, unrelated refs and multiple suffixes", async () => {
+  const paths = [".github/workflows/other.yml@main", ".github/workflows/check.yml@refs/heads/topic",
+    ".github/workflows/check.yml@main@refs/heads/main", ".github/workflows/check.yml@",
+    ".github/workflows/check.yml@refs/pull/42/head", ".github/workflows/check.yml@refs/pull/042/merge"];
+  const samples = paths.map((path, i) => {
+    const s = audioSample(i + 1, xl, xl);
+    s.pr.path = path;
+    return s;
+  });
+  const result = await report(samples);
+  assert.deepEqual(result.jobs["unit-audio"].gaps, { unverifiedRunner: paths.length });
+  assert.equal(result.calls, 2 + 3 * paths.length);
+});
+
+test("audio distinguishes an unsigned Agent37 pair from a signed runner change, in either direction", async () => {
+  const samples = [
+    audioSample(1, xl, agent), audioSample(2, agent, agent, false), audioSample(3, agent, xl),
+    audioSample(4, agent, agent), audioSample(5, xl, xl), audioSample(6, xl, "celesto-large"),
+    audioSample(7, xl, xl, false),
+  ];
+  const { jobs, calls } = await report(samples);
+  const audio = jobs["unit-audio"];
+  assert.equal(calls, 2 + samples.length * 4);
+  assert.deepEqual(audio.evidence.map(e => e.job), [samples[4].job.id]);
+  assert.deepEqual(audio.gaps, { incompatibleRunner: 4, miss: 2 });
+  assert.deepEqual(audio.missReasons, { missingReceipt: 2 });
+  assert.deepEqual(audio.runnerPairs.map(p => [p.prLabel, p.mainLabel, p.signed, p.policy]), [
+    [xl, agent, true, "differentRunners"], [agent, agent, false, "outsidePolicy"],
+    [agent, xl, true, "differentRunners"], [agent, agent, true, "outsidePolicy"],
+    [xl, xl, true, "approved"], [xl, "celesto-large", true, "differentRunners"], [xl, xl, false, "approved"],
+  ]);
+});
+
+test("audio requires unambiguous PR provenance and never publishes unfamiliar labels", async () => {
+  const samples = Array.from({ length: 10 }, (_, i) => audioSample(i + 1, xl, xl));
+  samples[0].pr.run_attempt = 2;
+  samples[1].pr.head_repository = {};
+  samples[2].pr.event = "push";
+  samples[3].prJobs[1].run_id++;
+  samples[4].prJobs[1].steps.pop();
+  samples[5].prJobs.push(samples[5].prJobs[1]);
+  samples[6].prJobs[0].steps[0].conclusion = "skipped";
+  samples[7].prJobs[1].labels.push("private");
+  samples[8].prJobs[1].labels = ["private"];
+  samples[9].job.labels = ["Bearer private"];
+  const { jobs } = await report(samples);
+  assert.equal(jobs["unit-audio"].current, 0);
+  assert.deepEqual(jobs["unit-audio"].gaps, { unverifiedRunner: samples.length });
+  assert.doesNotMatch(JSON.stringify(jobs), /private|Bearer/);
+});
+
+test("a signed audio failure on another runner blocks readiness without comparing the platforms", async () => {
+  const samples = Array.from({ length: 10 }, (_, i) => audioSample(i + 1, xl, xl));
+  const failed = audioSample(11, xl, agent);
+  failed.row.main = failed.job.conclusion = "failure";
+  failed.row.outcome = "ran, main disagreed (failure)";
+  const audio = (await report([...samples, failed])).jobs["unit-audio"];
+  assert.equal(audio.current, 10);
+  assert.equal(audio.meetsObservationTarget, false);
+  assert.deepEqual(audio.disagreements, []);
+  assert.equal(audio.runnerPairs.at(-1).main, "failure");
+  failed.job.labels = [xl];
+  assert.equal((await report([failed])).jobs["unit-audio"].disagreements.length, 1);
+});
+
+test("a retry without the signed failure's fresh audio job cannot clear the blocker", async () => {
+  const samples = Array.from({ length: 11 }, (_, i) => audioSample(i + 1, xl, xl));
+  const retry = audioSample(11, xl, xl);
+  retry.run.run_attempt = retry.gate.run_attempt = 2;
+  retry.gate.id++;
+  retry.job = null;
+  retry.row.main = "failure";
+  retry.row.outcome = "ran, main disagreed (failure)";
+  const audio = (await report([...samples, retry])).jobs["unit-audio"];
+  assert.equal(audio.current, 10);
+  assert.equal(audio.meetsObservationTarget, false);
+  assert.deepEqual(audio.gaps, { invalid: 1 });
+  assert.deepEqual(audio.disagreements, []);
+});
+
+test("signed pairs use the remaining reads before an older unsigned miss, preserving output order", async () => {
+  const samples = [audioSample(1, agent, agent, false),
+    ...Array.from({ length: 10 }, (_, i) => audioSample(i + 2, xl, xl)),
+    ...Array.from({ length: 27 }, (_, i) => miss(i + 12, "no pull request Check marker on this base and tree", 1, "unit-audio"))];
+  const result = await report(samples);
+  const audio = result.jobs["unit-audio"];
+  assert.equal(result.calls, 98);
+  assert.equal(result.inspectedRuns, 38);
+  assert.deepEqual(result.omitted, []);
+  assert.equal(audio.current, 10);
+  assert.equal(audio.meetsObservationTarget, true);
+  assert.equal(audio.runnerPairs[0].pr, 1);
+  assert.equal(audio.runnerPairs[0].policy, "unverified");
+  assert.equal(audio.missReasons.missingReceipt, 1);
+  const spare = (await report(samples.slice(0, -1))).jobs["unit-audio"];
+  assert.equal(spare.current, 10);
+  assert.equal(spare.runnerPairs[0].policy, "outsidePolicy");
+});
+
+test("PR reads cannot consume the main inventory budget or qualify an unverified pass", async () => {
+  const samples = Array.from({ length: 48 }, (_, i) => audioSample(i + 1, xl, xl));
+  const result = await report(samples);
+  assert.equal(result.calls, 98);
+  assert.deepEqual(result.omitted, []);
+  assert.equal(result.inspectedRuns, 48);
+  assert.deepEqual(result.jobs["unit-audio"].gaps, { unverifiedRunner: 48 });
+  const audio = (await report(samples.slice(0, 38))).jobs["unit-audio"];
+  assert.equal(audio.current, 10);
+  assert.equal(audio.meetsObservationTarget, false);
+  assert.deepEqual(audio.gaps, { unverifiedRunner: 28 });
 });
 
 test("classify first-attempt misses per signed job without changing qualification", async () => {
@@ -229,6 +373,19 @@ test("summarizing older observations or unrecognized categories still accounts f
     assert.deepEqual(job.missReasons, { unknown: 2 });
     assert.deepEqual(job.gaps, { miss: 2 });
   }
+});
+
+test("saved observations without both approved audio labels need to be collected again", () => {
+  const result = { fallow: "miss", unit: "miss", tooling: "miss", desktop: "miss" };
+  const pass = { pr: 1, job: 50, key: digest(1) };
+  const observations = [
+    { run: 101, attempt: 1, result: { ...result, "unit-audio": pass }, changed: [] },
+    { run: 102, attempt: 1, result: { ...result, "unit-audio": "disagreement" } },
+  ];
+  const audio = summarize({ observations, pending: [], omitted: [] }).jobs["unit-audio"];
+  assert.equal(audio.current, 0);
+  assert.deepEqual(audio.disagreements, []);
+  assert.deepEqual(audio.gaps, { unverifiedRunner: 2 });
 });
 
 test("only count a miss when it survives duplicate, retry and disagreement checks", async () => {

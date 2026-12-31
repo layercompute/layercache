@@ -440,13 +440,52 @@ func recoveryBlobPath(root, digest string) string {
 	return filepath.Join(root, "blobs", "sha256", digest[:2], digest[2:])
 }
 
-func writeRecoveryFile(t *testing.T, path string, contents []byte) {
+func writeRecoveryFile(t testing.TB, path string, contents []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, contents, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Measure an adapter restart with a populated store. Seed blobs and metadata
+// outside the timed loop so writes and transfer time do not affect the result.
+func BenchmarkReopenReferencedStore(b *testing.B) {
+	ctx := b.Context()
+	root := b.TempDir()
+	store, err := Open(ctx, root, 1<<30, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := range 8192 {
+		body := []byte(fmt.Sprintf("artifact-%d", i))
+		digest := fmt.Sprintf("%x", sha256.Sum256(body))
+		writeRecoveryFile(b, recoveryBlobPath(root, digest), body)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO artifacts(digest,size,created_at,last_accessed_at) VALUES(?,?,0,0)`, digest, len(body)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		reopened, err := Open(ctx, root, 1<<30, 0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := reopened.Close(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

@@ -331,8 +331,8 @@ func (page jobs) validate(e Expected, head string, policy Policy, tc toolchain) 
 			if !completed.IsZero() || j.ID.String() != e.CheckRunID {
 				return zero, errJobID
 			}
-			if !tc.matches(j.Labels, policy.Labels[e.Check], e.ToolchainSHA256) {
-				return zero, errToolchain
+			if err := tc.verify(j.Labels, policy.Labels[e.Check], e.ToolchainSHA256); err != nil {
+				return zero, err
 			}
 			for step, count := range policy.Steps[e.Check] {
 				if !j.passed(step, count) {

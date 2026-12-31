@@ -45,6 +45,21 @@ records the proposal; implementation and actual-device savings remain open.
   27.3 with fresh DerivedData and native CAS. These results cover local
   reuse only. Native retention stays client-managed. No hosted deployment.
 
+- [ ] **Start the Xcode adapter promptly on a warm SSD.** December 31,
+  LayerCache Local Cache owner. LayerFleet hit the five-second startup
+  deadline on 24 of 87 simulator builds on one Mac. Measure reopening a
+  populated store, avoid redundant file inspection, and retain safe
+  orphan recovery. Verify adapter readiness and compiler hits separately
+  on the original Mac after a signed client rollout.
+
+  [Recovery](internal/artifact/store.go) lists shard names first. On Go
+  1.26.11, Linux `os.Root` directory entries had already loaded metadata
+  by the time the loop checked references. The [reopen benchmark](internal/artifact/store_recovery_test.go)
+  with 8,192 live blobs removed 8,192 stat calls per open. Five alternating
+  samples of ten opens on a shared Linux host gave medians of 94.8 ms
+  before and 57.3 ms after. Timing varied under load. The artifact and
+  Xcode cache tests passed. The original Mac still needs qualification.
+
 - [ ] **Recover missed Turbo publications after transient host pressure.**
   December 30, LayerCache Turbo action owner. [Relay Check](https://github.com/relayphone/relay/actions/runs/52793006038/job/163412712656)
   lost three successful mobile uploads to HTTP 507. Preserve host and pool
