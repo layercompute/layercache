@@ -72,7 +72,8 @@ async function report(samples, total, files = () => ["actions", "node", "package
     if (path.startsWith("actions/workflows/check.yml/runs?event=push&branch=main&")) {
       return { total_count: total ?? runs.length, workflow_runs: runs };
     }
-    for (const { run, gate, job, row, unavailable, pr, prJobs } of samples) {
+    for (const { run, gate, job, row, unavailable, pr, prJobs, pulls } of samples) {
+      if (pulls && path === `commits/${run.head_sha}/pulls?per_page=2`) return pulls;
       if (pr && path === `actions/runs/${pr.id}`) return pr;
       if (pr && path === `actions/runs/${pr.id}/attempts/1/jobs?per_page=100`) {
         return { total_count: prJobs.length, jobs: prJobs };
@@ -182,6 +183,42 @@ test("misses, omissions, reduced work, incompatible runners and stale toolchains
 
 const xl = "celesto-xl", agent = "relay-agent37-4x";
 
+test("audio accepts the resolver's exact Check paths, including the associated PR merge ref", async () => {
+  const paths = ["", "@main", "@refs/heads/main", "@refs/pull/42/merge"];
+  const samples = paths.map((suffix, i) => {
+    const s = audioSample(i + 1, xl, xl);
+    s.pr.path += suffix;
+    return s;
+  });
+  const s = samples[3];
+  s.pr.pull_requests = []; // GitHub can remove the association from a merged run.
+  s.pulls = [{ number: 42, merged_at: since, merge_commit_sha: s.run.head_sha,
+    head: { repo: repository, sha: s.pr.head_sha, ref: s.pr.head_branch }, base: { repo: repository, ref: "main" } }];
+  const result = await report(samples);
+  assert.equal(result.jobs["unit-audio"].current, 4);
+  assert.equal(result.calls, 2 + 4 * samples.length + 1);
+  for (const pulls of [[], [...s.pulls, ...s.pulls], [{ ...s.pulls[0], number: 43 }],
+    [{ ...s.pulls[0], merge_commit_sha: s.pr.head_sha }],
+    [{ ...s.pulls[0], head: { ...s.pulls[0].head, sha: s.run.head_sha } }]]) {
+    const audio = (await report([{ ...s, pulls }])).jobs["unit-audio"];
+    assert.deepEqual(audio.gaps, { unverifiedRunner: 1 });
+  }
+});
+
+test("audio rejects other workflow files, unrelated refs and multiple suffixes", async () => {
+  const paths = [".github/workflows/other.yml@main", ".github/workflows/check.yml@refs/heads/topic",
+    ".github/workflows/check.yml@main@refs/heads/main", ".github/workflows/check.yml@",
+    ".github/workflows/check.yml@refs/pull/42/head", ".github/workflows/check.yml@refs/pull/042/merge"];
+  const samples = paths.map((path, i) => {
+    const s = audioSample(i + 1, xl, xl);
+    s.pr.path = path;
+    return s;
+  });
+  const result = await report(samples);
+  assert.deepEqual(result.jobs["unit-audio"].gaps, { unverifiedRunner: paths.length });
+  assert.equal(result.calls, 2 + 3 * paths.length);
+});
+
 test("audio distinguishes an unsigned Agent37 pair from a signed runner change, in either direction", async () => {
   const samples = [
     audioSample(1, xl, agent), audioSample(2, agent, agent, false), audioSample(3, agent, xl),
@@ -246,6 +283,25 @@ test("a retry without the signed failure's fresh audio job cannot clear the bloc
   assert.equal(audio.meetsObservationTarget, false);
   assert.deepEqual(audio.gaps, { invalid: 1 });
   assert.deepEqual(audio.disagreements, []);
+});
+
+test("signed pairs use the remaining reads before an older unsigned miss, preserving output order", async () => {
+  const samples = [audioSample(1, agent, agent, false),
+    ...Array.from({ length: 10 }, (_, i) => audioSample(i + 2, xl, xl)),
+    ...Array.from({ length: 27 }, (_, i) => miss(i + 12, "no pull request Check marker on this base and tree", 1, "unit-audio"))];
+  const result = await report(samples);
+  const audio = result.jobs["unit-audio"];
+  assert.equal(result.calls, 98);
+  assert.equal(result.inspectedRuns, 38);
+  assert.deepEqual(result.omitted, []);
+  assert.equal(audio.current, 10);
+  assert.equal(audio.meetsObservationTarget, true);
+  assert.equal(audio.runnerPairs[0].pr, 1);
+  assert.equal(audio.runnerPairs[0].policy, "unverified");
+  assert.equal(audio.missReasons.missingReceipt, 1);
+  const spare = (await report(samples.slice(0, -1))).jobs["unit-audio"];
+  assert.equal(spare.current, 10);
+  assert.equal(spare.runnerPairs[0].policy, "outsidePolicy");
 });
 
 test("PR reads cannot consume the main inventory budget or qualify an unverified pass", async () => {

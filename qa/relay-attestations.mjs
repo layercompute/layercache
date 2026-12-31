@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const exec = promisify(execFile);
 const repo = "relayphone/relay";
+const workflow = ".github/workflows/check.yml";
 const migration = "2026-12-28T09:41:46Z";
 const inputs = [".github/actions", ".node-version", "package.json", "pnpm-lock.yaml"];
 // Relay scripts/ci/check-attestation.mjs at a26dab0d5c and the approved project labels.
@@ -109,13 +110,29 @@ function audioLabel(job) {
     ["celesto-large", "celesto-xl", "relay-agent37-4x"].includes(labels[0]) ? labels[0] : "unknown";
 }
 
-async function prAudioLabel(id, api) {
+async function checkPRWorkflow(run, mainHead, api) {
+  requireEvidence(typeof run.path === "string");
+  const [file, ref, extra] = run.path.split("@");
+  requireEvidence(file === workflow && extra === undefined);
+  if (ref === undefined || ref === "main" || ref === "refs/heads/main") return;
+  requireEvidence(/^refs\/pull\/[1-9]\d*\/merge$/.test(ref));
+  // Match the resolver's commit association. Merged runs can have an empty pull_requests array.
+  const pulls = await api(`commits/${mainHead}/pulls?per_page=2`);
+  requireEvidence(Array.isArray(pulls) && pulls.length === 1);
+  const [pr] = pulls;
+  requireEvidence(positive(pr.number) && ref === `refs/pull/${pr.number}/merge` &&
+    stamp(pr.merged_at) && pr.merge_commit_sha === mainHead && pr.base?.ref === "main" &&
+    own(pr.base.repo) && own(pr.head?.repo) && pr.head.sha === run.head_sha && pr.head.ref === run.head_branch);
+}
+
+async function prAudioLabel(id, mainHead, api) {
   const run = await api(`actions/runs/${id}`);
   // The aggregate records the PR run ID without its attempt. Never guess after a rerun.
   requireEvidence(run.id === id && run.run_attempt === 1 && run.event === "pull_request" &&
-    run.name === "Check" && run.path === ".github/workflows/check.yml" && own(run.repository) &&
+    run.name === "Check" && own(run.repository) &&
     own(run.head_repository) && sha(run.head_sha) && typeof run.head_branch === "string" && run.head_branch &&
     run.status === "completed" && run.conclusion === "success");
+  await checkPRWorkflow(run, mainHead, api);
   const { total_count, jobs } = await api(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
   requireEvidence(total_count === jobs.length && jobs.length <= 100);
   const passed = name => {
@@ -133,7 +150,7 @@ async function prAudioLabel(id, api) {
 async function checkAudioRunners(observation, api) {
   const pair = observation.audio;
   try {
-    pair.prLabel = await prAudioLabel(pair.pr, api);
+    pair.prLabel = await prAudioLabel(pair.pr, observation.head, api);
   } catch {
     // Missing metadata or exhausted read budget affects only the audio comparison.
     pair.prLabel = "unknown";
@@ -287,7 +304,7 @@ export async function collect({ relay, until = utc(Date.now()),
   const pending = [], cancelled = [], omitted = [], attempts = [];
   for (const run of runs) {
     requireEvidence(positive(run.id) && positive(run.run_attempt) && sha(run.head_sha) &&
-      run.name === "Check" && run.path === ".github/workflows/check.yml" && run.event === "push" &&
+      run.name === "Check" && run.path === workflow && run.event === "push" &&
       run.head_branch === "main" && own(run.repository) && own(run.head_repository) &&
       stamp(run.created_at) && run.created_at >= since && run.created_at <= until);
     if (run.status !== "completed") pending.push(run.id);
@@ -319,9 +336,11 @@ export async function collect({ relay, until = utc(Date.now()),
   }
   await Promise.all([worker(), worker(), worker()]);
   observations.sort((a, b) => a.run - b.run || a.attempt - b.attempt);
-  // Reserve all main inventory and log reads before spending the remaining budget on PRs.
-  for (const observation of observations) {
-    if (observation.audio) await checkAudioRunners(observation, api);
+  // Keep the main inventory complete, then prioritize signed comparisons over miss diagnostics.
+  for (const signed of [true, false]) {
+    for (const observation of observations) {
+      if (observation.audio?.signed === signed) await checkAudioRunners(observation, api);
+    }
   }
   return { since, until, main, total, calls, pending, cancelled: cancelled.length, omitted: [...new Set(omitted)].sort(),
     truncated: total > runs.length, observations };

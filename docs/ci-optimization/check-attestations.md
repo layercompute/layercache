@@ -31,10 +31,13 @@ such as `--since 2026-12-29T05:30:00Z --until 2026-12-29T06:00:00Z` to
 inspect a specific interval after the [Celesto migration](https://github.com/relayphone/relay/commit/52131d4d67d82922cc318d9a1e2233a7450672c6).
 Each invocation reads at most 100 pushes and 48 main attempts, makes at most
 98 GitHub API calls and reads only aggregate job logs, capped at 1 MiB
-each. After the main inventories and logs, the report uses up to two
-remaining calls per audio pair for PR run and job metadata. Narrow the
-interval on truncation, omissions or unverified runners. Recheck pending
-runs. Cancelled attempts supply no fresh evidence.
+each. After the main inventories and logs, the report checks signed audio
+pairs first and uses any remaining calls to diagnose unsigned misses.
+Each pair needs two reads for PR run and job metadata. A workflow path
+ending in `@refs/pull/N/merge` needs one more to confirm the merged PR
+associated with the main commit. Narrow the interval on truncation,
+omissions or unverified runners. Recheck pending runs. Cancelled attempts
+supply no fresh evidence.
 
 The [Relay planner](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/scripts/ci/check-attestation.mjs)
 verifies signatures and exact inputs at planning time. The report trusts
