@@ -1,11 +1,12 @@
 // Linux observation producer. Install outside the checkout. This process never
 // executes task code on the host or accepts an argv, key, or verdict from it.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, sign } from "node:crypto";
+import { createHash, randomBytes, sign } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const digest = (...values) => sha(JSON.stringify(values));
@@ -125,20 +126,125 @@ function envelope(dir, task, key, now) {
   });
 }
 
+const slotMs = 60_000;
+const waitMs = 23 * slotMs; // Docker timeout plus publication and verification.
+
+// Immutable Team entries cannot be unlocked. Renew in each new minute, with
+// the previous minute protecting a live owner across the slot boundary.
+export async function claimSlot(key, slot, owner, env = process.env) {
+  const { TURBO_TEAM: project, TURBO_API: endpoint, TURBO_TOKEN: token } = env;
+  const url = new URL(endpoint);
+  if (project !== identity.project || !token || !/^[a-f0-9]{64}$/u.test(key)
+    || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+    || url.username || url.password || url.search || url.hash) throw new Error("Missing scoped Team transport");
+  const base = url.href.replace(/\/+$/u, "") + "/v8/artifacts/lc-receipt-claim-v1-" + key + "-";
+  const options = {
+    headers: { authorization: "Bearer " + token, "accept-encoding": "identity" },
+    redirect: "error", signal: AbortSignal.timeout(4000),
+  };
+  const read = async index => {
+    const response = await fetch(base + index, options);
+    if (response.status === 200 && response.headers.get("x-layercache-source") === "team"
+      && response.headers.get("content-length") === "32" && !response.headers.has("content-encoding")) {
+      const value = await response.text();
+      if (/^[a-f0-9]{32}$/u.test(value)) return value;
+    } else {
+      await response.body?.cancel();
+      if (response.status === 404) return null;
+    }
+    throw new Error("Invalid Team claim");
+  };
+  const previous = await read(slot - 1);
+  if (previous && previous !== owner) return false;
+  const put = await fetch(base + slot, { ...options, method: "PUT", body: owner });
+  await put.body?.cancel();
+  if (![200, 201, 409].includes(put.status)) throw new Error("Team claim unavailable");
+  const winner = await read(slot);
+  if (!winner) throw new Error("Team claim missing");
+  return winner === owner;
+}
+
+// This child holds one scoped grant for polling or renewal. It can only wake
+// the supervisor. The supervisor always checks for a verified receipt again.
+async function coordinate(dir, key, expected) {
+  // EOF also arrives on a supervisor crash. The pipe must not keep a waiter
+  // alive after it finds a candidate and returns.
+  process.stdin.on("end", () => process.exit(0)).resume().unref();
+  const owner = randomBytes(16).toString("hex");
+  let leader = false;
+  let lastSlot;
+  let delay = 1000;
+  for (;;) {
+    const slot = Math.floor(Date.now() / slotMs);
+    if (slot !== lastSlot) {
+      const won = await claimSlot(key, slot, owner);
+      if (Math.floor(Date.now() / slotMs) !== slot) continue;
+      lastSlot = slot;
+      if (leader && !won) return;
+      if (!leader && won) {
+        leader = true;
+        console.log("claimed");
+      }
+    }
+    if (!leader) {
+      try {
+        execFileSync(join(dir, "layercache"), ["receipt", "lookup", "--expect", expected, ...trustArgs(dir)],
+          { timeout: 5000, stdio: "ignore" });
+        return;
+      } catch {
+        // A miss or invalid candidate never ends the wait with a verdict.
+      }
+    }
+    await sleep(Math.min(leader ? slotMs : delay, (slot + 1) * slotMs - Date.now()));
+    delay = Math.min(delay * 2, 15_000);
+  }
+}
+
+function startCoordinator({ dir, key, expected, timeoutMs = waitMs }) {
+  const command = teamCommand(dir, [process.execPath, fileURLToPath(import.meta.url), "--coordinate", dir, key, expected]);
+  const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
+  const stop = () => child.stdin.end();
+  const ready = new Promise(resolve => {
+    const timer = setTimeout(() => {
+      console.error("Team claim wait expired. Rechecking the receipt.");
+      stop();
+      resolve();
+    }, timeoutMs);
+    function wake() {
+      clearTimeout(timer);
+      resolve();
+    }
+    child.once("error", wake);
+    child.once("close", code => {
+      if (code !== 0) console.error("Team claim unavailable. Concurrent execution is possible.");
+      wake();
+    });
+    child.stdout.once("data", wake);
+  });
+  return { ready, stop };
+}
+
 // On Linux flock(2) is held by the shared open file description, including
 // after the flock helper exits. Never unlink the inode while a waiter can exist.
-export async function singleFlight(path, check, produce, wait = 1320) {
+export async function singleFlight(path, check, produce, { wait = 1320, team } = {}) {
   const fd = openSync(path, "a", 0o600);
+  let coordinator;
   try {
     const lock = spawnSync("/usr/bin/flock", ["-w", String(wait), "3"], {
       stdio: ["ignore", "ignore", "inherit", fd], env: clean,
     });
     if (lock.status !== 0) throw new Error("Task lock unavailable");
     if (check()) return "reused";
+    if (team) {
+      coordinator = startCoordinator(team);
+      await coordinator.ready;
+      if (check()) return "reused";
+    }
     await produce();
     if (!check()) throw new Error("Fresh receipt rejected");
     return "executed";
   } finally {
+    coordinator?.stop();
     closeSync(fd);
   }
 }
@@ -157,11 +263,19 @@ export function publishPending(file, publish) {
   writeFileSync(marker, digest, { mode: 0o600 });
 }
 
+function teamCommand(dir, command) {
+  return [join(dir, "layercache"), "run", "--config", join(dir, "..", "relay-ci-workspace.json"), "--", ...command];
+}
+
+function trustArgs(dir) {
+  return ["--trust", join(dir, "pin.json"), "--max-age", "15m"];
+}
+
 // An acknowledged local hit needs neither a Team credential nor a network round trip.
 export function receiptCommand(dir, verb, expected, args) {
   const command = [join(dir, "layercache"), "receipt", verb, "--expect", expected, ...args];
   if (verb === "key" || verb === "verify") return command;
-  return [command[0], "run", "--config", join(dir, "..", "relay-ci-workspace.json"), "--", ...command];
+  return teamCommand(dir, command);
 }
 
 async function run(dir, commit) {
@@ -181,7 +295,7 @@ async function run(dir, commit) {
     const key = cli("key");
     if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("Unexpected key");
     const file = join(state, key + ".json");
-    const trust = ["--trust", join(dir, "pin.json"), "--max-age", "15m"];
+    const trust = trustArgs(dir);
     const args = [...trust, "--envelope", file];
     const verified = (verb, flags) => {
       try {
@@ -218,7 +332,7 @@ async function run(dir, commit) {
       } finally {
         rmSync(temp, { force: true });
       }
-    });
+    }, { team: { dir, key, expected } });
     console.log(JSON.stringify({ key, source, tree, shadow: true }));
   } finally {
     rmSync(expected, { force: true });
@@ -226,6 +340,10 @@ async function run(dir, commit) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  if (process.argv.length !== 4) throw new Error("Pass operator directory and commit");
-  await run(resolve(process.argv[2]), process.argv[3]);
+  if (process.argv.length === 6 && process.argv[2] === "--coordinate") {
+    await coordinate(...process.argv.slice(3));
+  } else {
+    if (process.argv.length !== 4) throw new Error("Pass operator directory and commit");
+    await run(resolve(process.argv[2]), process.argv[3]);
+  }
 }
