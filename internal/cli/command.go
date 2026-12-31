@@ -125,6 +125,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		authority.Execution = executionReport.localContext(runID)
 	}
 	endpoint := localRuntimeURL(cfg.Listen)
+	var exchanged capabilityExchange
 	var turboToken, actionsToken, buildkitToken, nxToken, gradleToken, metroToken string
 	if cfg.RemoteOnly {
 		scoped := cfg
@@ -134,7 +135,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			_, _ = fmt.Fprintln(stderr, "Layer Cache warning: hosted authentication unavailable; running without cache credentials")
 			return runCommandWithScopeBypass(ctx, commandArgs, stdout, stderr)
 		}
-		exchanged, authErr := exchangeGitHubCapabilityWithContext(ctx, cfg.TeamURL, scoped, token, &localRunContext{
+		exchanged, authErr = exchangeGitHubCapabilityWithContext(ctx, cfg.TeamURL, scoped, token, &localRunContext{
 			RunID: runID, WorkspaceID: authority.WorkspaceID, SourceCommit: authority.SourceCommit, Git: authority.Git,
 		})
 		if authErr != nil || exchanged.RunID == "" || exchanged.WorkspaceID == "" || exchanged.NativeTokens["turbo"] == "" || exchanged.NativeTokens["actions"] == "" || exchanged.NativeTokens["nx"] == "" || exchanged.NativeTokens["gradle"] == "" {
@@ -148,7 +149,6 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		runID, authority.RunID, authority.WorkspaceID = exchanged.RunID, exchanged.RunID, exchanged.WorkspaceID
 		endpoint = strings.TrimRight(cfg.TeamURL, "/")
 		turboToken, actionsToken, nxToken, gradleToken = exchanged.NativeTokens["turbo"], exchanged.NativeTokens["actions"], exchanged.NativeTokens["nx"], exchanged.NativeTokens["gradle"]
-		executionReport = startClientExecutionObservation(ctx, cfg, exchanged, discoveredRoot)
 		// BuildKit uses its configured authenticated registry; no locally minted
 		// measurement capability can authorize requests against a hosted service.
 	} else {
@@ -196,6 +196,11 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		}
 	}
 	command := exec.CommandContext(ctx, commandArgs[0], commandArgs[1:]...)
+	// Looking up evidence does not execute the task. Keep the fresh run
+	// grant, but avoid reporting start and finish around the lookup.
+	if cfg.RemoteOnly && !isSelfReceiptLookup(command) {
+		executionReport = startClientExecutionObservation(ctx, cfg, exchanged, discoveredRoot)
+	}
 	command.Stdin = os.Stdin
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -292,6 +297,22 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return fmt.Errorf("command failed in Layer Cache run %s: %w", runID, commandErr)
 	}
 	return nil
+}
+
+func isSelfReceiptLookup(command *exec.Cmd) bool {
+	if len(command.Args) < 3 || command.Args[1] != "receipt" || command.Args[2] != "lookup" {
+		return false
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	current, err := os.Stat(self)
+	if err != nil {
+		return false
+	}
+	child, err := os.Stat(command.Path)
+	return err == nil && os.SameFile(current, child)
 }
 
 func runCommandWithoutCache(ctx context.Context, commandArgs []string, stdout, stderr io.Writer) error {
