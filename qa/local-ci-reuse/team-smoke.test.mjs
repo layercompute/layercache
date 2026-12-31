@@ -13,12 +13,32 @@ const repo = resolve(import.meta.dirname, '../..');
 const binary = process.env.LAYERCACHE_BIN && resolve(process.env.LAYERCACHE_BIN);
 const launcher = join(import.meta.dirname, 'run-team-smoke.mjs');
 
+function killGroup(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return;
+  try { process.kill(-pid, 'SIGKILL'); }
+  catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
+
+async function stopFixture(child, closed, pidFile) {
+  if (!child) return;
+  // Let the launcher stop and reap its detached group while the fixture
+  // server and PID file are still available, even before the first GET.
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  const done = closed.then(() => true, () => true);
+  if (!await Promise.race([done, delay(5000, false, { ref: false })])) {
+    child.kill('SIGKILL');
+  }
+  try { killGroup(Number(readFileSync(pidFile))); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await Promise.race([done, delay(1000, null, { ref: false })]);
+}
+
 for (const target of ['CLI', 'launcher']) {
   test(`cancel only the ${target} PID during a real Turbo miss`, { skip: !binary, timeout: 30_000 },
     () => cancelDuringLookup(target));
 }
 
-async function cancelDuringLookup(target) {
+async function cancelDuringLookup(target, onBlockedExchange) {
   const root = mkdtempSync(join(tmpdir(), 'smoke-cancel-'));
   const checkout = join(root, 'project'), config = join(root, 'profile.json');
   // Keep the installed Node/pnpm shims available. All config, login and Git
@@ -30,6 +50,12 @@ async function cancelDuringLookup(target) {
   let puts = 0;
   const server = createServer(async (req, res) => {
     if (req.url === '/v1/auth/github/exchange') {
+      if (onBlockedExchange) {
+        // The gh shim has recorded the group, but no artifact GET can arrive.
+        onBlockedExchange(Number(readFileSync(env.QA_CLI_PID)));
+        lookup.reject(new Error('no lookup'));
+        return;
+      }
       let body = '';
       for await (const chunk of req) body += chunk;
       const { project, repository, compatibility } = JSON.parse(body);
@@ -48,7 +74,7 @@ async function cancelDuringLookup(target) {
       res.writeHead(404).end();
     } else res.end('{"status":"enabled"}');
   });
-  let child, cli;
+  let child, closed;
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -66,10 +92,10 @@ async function cancelDuringLookup(target) {
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; });
     child.stderr.on('data', data => { stderr += data; });
-    const closed = once(child, 'close');
+    closed = once(child, 'close');
     await Promise.race([lookup.promise, closed.then(() => { throw new Error('early exit: ' + stderr); }),
       delay(12_000, null, { ref: false }).then(() => { throw new Error('no lookup'); })]);
-    cli = Number(readFileSync(env.QA_CLI_PID));
+    const cli = Number(readFileSync(env.QA_CLI_PID));
     assert.ok(cli > 1);
     process.kill(target === 'CLI' ? cli : child.pid, 'SIGTERM');
     const [code] = await Promise.race([closed, delay(6000, null, { ref: false }).then(() => { throw new Error('launcher hung'); })]);
@@ -82,18 +108,31 @@ async function cancelDuringLookup(target) {
     assert.equal(puts, 0, 'artifact uploaded after CLI cancellation');
     assert.deepEqual(readdirSync(root).filter(name => name.startsWith('layercache-team-')), []);
   } finally {
-    if (child?.exitCode === null) child.kill('SIGKILL');
-    if (cli > 1) { try { process.kill(-cli, 'SIGKILL'); } catch { /* exited */ } }
-    server.closeAllConnections();
-    server.close();
-    rmSync(root, { force: true, recursive: true });
+    try { await stopFixture(child, closed, env.QA_CLI_PID); }
+    finally {
+      server.closeAllConnections();
+      server.close();
+      rmSync(root, { force: true, recursive: true });
+    }
   }
 }
+
+test('missing lookup cleans up the detached CLI before deleting the workspace',
+  { skip: !binary, timeout: 30_000 }, async () => {
+    let group;
+    try {
+      await assert.rejects(cancelDuringLookup('timeout', pid => { group = pid; }), /no lookup/);
+      assert.ok(group > 1);
+      assert.throws(() => process.kill(-group, 0), { code: 'ESRCH' });
+    } finally {
+      killGroup(group);
+    }
+  });
 
 test('launcher escalates a stalled CLI and discards partial output', { timeout: 12_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'smoke-stall-'));
   const ready = join(root, 'pid');
-  let child, pid;
+  let child, closed;
   try {
     writeFileSync(join(root, 'layercache'), `#!/bin/sh
 trap '' TERM
@@ -107,9 +146,9 @@ exec sleep 30
     });
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; });
-    const closed = once(child, 'close');
+    closed = once(child, 'close');
     for (let i = 0; i < 100 && !readdirSync(root).includes('pid'); i++) await delay(25);
-    pid = Number(readFileSync(ready));
+    const pid = Number(readFileSync(ready));
     assert.ok(pid > 1);
     child.kill('SIGINT');
     const [code] = await Promise.race([closed, delay(6000, null, { ref: false }).then(() => { throw new Error('launcher hung'); })]);
@@ -118,8 +157,7 @@ exec sleep 30
     assert.throws(() => process.kill(-pid, 0), { code: 'ESRCH' });
     assert.deepEqual(readdirSync(root).filter(name => name.startsWith('layercache-team-')), []);
   } finally {
-    if (child?.exitCode === null) child.kill('SIGKILL');
-    if (pid > 1) { try { process.kill(-pid, 'SIGKILL'); } catch { /* exited */ } }
-    rmSync(root, { force: true, recursive: true });
+    try { await stopFixture(child, closed, ready); }
+    finally { rmSync(root, { force: true, recursive: true }); }
   }
 });
