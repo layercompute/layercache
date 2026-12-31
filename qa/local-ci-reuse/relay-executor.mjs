@@ -18,6 +18,12 @@ const identity = {
 const command = ["pnpm", "--dir", "apps/mobile", "run", "test:workflow:shared"];
 const platform = "linux/amd64";
 const executor = "relay-managed-linux-amd64/shadow-c105-v1";
+const slotMs = 60_000;
+const teamWaitMs = 23 * 60_000;
+const dockerTimeoutMs = 1_350_000;
+// The lock holder can exhaust both phases. Allow two more minutes for
+// image inspection, receipt checks before and after waiting, and publication.
+const localWaitSeconds = Math.ceil((teamWaitMs + dockerTimeoutMs + 120_000) / 1000);
 const gitArgs = ["--no-replace-objects", "-c", "core.attributesFile=/dev/null"];
 const clean = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1" };
 
@@ -103,7 +109,7 @@ async function execute({ repo, image }, tree) {
   const archive = spawn("/usr/bin/git", [...gitArgs, "archive", "--format=tar", tree], {
     cwd: repo, env: clean, stdio: ["ignore", "pipe", "inherit"], timeout: 120000,
   });
-  const task = spawn("/usr/bin/docker", args, { env: clean, stdio: ["pipe", 2, 2], timeout: 1350000 });
+  const task = spawn("/usr/bin/docker", args, { env: clean, stdio: ["pipe", 2, 2], timeout: dockerTimeoutMs });
   await Promise.all([completed(archive), completed(task), pipeline(archive.stdout, task.stdin)]);
 }
 
@@ -125,9 +131,6 @@ function envelope(dir, task, key, now) {
     signatures: [{ keyid: "sha256:" + sha(Buffer.from(pin.publicKey, "base64")), sig: sig.toString("base64") }],
   });
 }
-
-const slotMs = 60_000;
-const waitMs = 23 * slotMs; // Docker timeout plus publication and verification.
 
 // Immutable Team entries cannot be unlocked. Renew in each new minute, with
 // the previous minute protecting a live owner across the slot boundary.
@@ -200,7 +203,7 @@ async function coordinate(dir, key, expected) {
   }
 }
 
-function startCoordinator({ dir, key, expected, timeoutMs = waitMs }) {
+function startCoordinator({ dir, key, expected, timeoutMs = teamWaitMs }) {
   const command = teamCommand(dir, [process.execPath, fileURLToPath(import.meta.url), "--coordinate", dir, key, expected]);
   const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
   const stop = () => child.stdin.end();
@@ -226,7 +229,7 @@ function startCoordinator({ dir, key, expected, timeoutMs = waitMs }) {
 
 // On Linux flock(2) is held by the shared open file description, including
 // after the flock helper exits. Never unlink the inode while a waiter can exist.
-export async function singleFlight(path, check, produce, { wait = 1320, team } = {}) {
+export async function singleFlight(path, check, produce, { wait = localWaitSeconds, team } = {}) {
   const fd = openSync(path, "a", 0o600);
   let coordinator;
   try {

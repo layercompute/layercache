@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import childProcess, { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -32,6 +33,21 @@ test("parallel clients share one producer and independently recheck the result",
   const results = await Promise.all([run(), run(), run()]);
   assert.deepEqual(results.map(r => r.stdout.trim()).sort(), ["executed", "reused", "reused"]);
   assert.equal(readFileSync(join(dir, "executions"), "utf8"), "1");
+});
+
+test("the local lock covers the full Team wait, Docker takeover and receipt publication", async t => {
+  // Observe the actual flock deadline without waiting for it to expire.
+  const spawn = t.mock.method(childProcess, "spawnSync");
+  syncBuiltinESMExports();
+  try {
+    await singleFlight(join(temporary(t), "task.lock"), () => true, () => assert.fail("unexpected execution"));
+    const [program, args] = spawn.mock.calls[0].arguments;
+    assert.equal(program, "/usr/bin/flock");
+    assert.deepEqual(args, ["-w", String(23 * 60 + 1350 + 120), "3"]);
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 const key = "a".repeat(64);

@@ -197,6 +197,12 @@ before reporting reuse. Missing proof means fresh execution. Clock skew,
 eviction, interrupted renewal, unavailable storage or a timeout can cause
 duplicate work. Required checks always run.
 
+A second caller on the same host waits up to 47 minutes 30 seconds for
+the local lock. This covers the holder's 23-minute Team wait, a fresh
+Docker run of up to 22 minutes 30 seconds, and two minutes for image
+inspection, receipt verification and publication. If the lock still
+times out, the wrapper exits without a verdict.
+
 Run `node --test qa/local-ci-reuse/relay-executor.test.mjs` on Linux
 for two isolated state roots and a loopback Team fixture. For a live
 observation, start the enrolled wrapper simultaneously on two hosts with
