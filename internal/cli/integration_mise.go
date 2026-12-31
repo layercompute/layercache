@@ -86,6 +86,11 @@ func runMiseIntegration(ctx context.Context, args []string, stdout, stderr io.Wr
 	if !filepath.IsAbs(dir) {
 		return errors.New("mise configuration directory must be absolute")
 	}
+	// mise matches ignores against the configured path, including any
+	// symlink spelling. Only filesystem writes and ownership use the real path.
+	if err := validateMiseDiscovery(filepath.Join(dir, "conf.d", "layercache.toml")); err != nil {
+		return err
+	}
 	dir, err = resolveThroughExistingAncestor(dir)
 	if err != nil {
 		return err
@@ -93,9 +98,6 @@ func runMiseIntegration(ctx context.Context, args []string, stdout, stderr io.Wr
 	target := filepath.Join(dir, "conf.d", "layercache.toml")
 	if integrationParentRedirected(target) {
 		return fmt.Errorf("refusing to use a redirected mise drop-in directory at %s", filepath.Dir(target))
-	}
-	if err := validateMiseDiscovery(target); err != nil {
-		return err
 	}
 	root := filepath.Join(cfg.DataDir, nativestores.Directory)
 	contents, err := miseStores(root)
@@ -196,11 +198,7 @@ func validateMiseDiscovery(target string) error {
 			}
 			continue
 		}
-		ignored, err := resolveThroughExistingAncestor(absolute)
-		if err != nil {
-			return fmt.Errorf("resolve MISE_IGNORED_CONFIG_PATHS: %w", err)
-		}
-		if rel, err := filepath.Rel(ignored, target); err == nil && filepath.IsLocal(rel) {
+		if rel, err := filepath.Rel(absolute, target); err == nil && filepath.IsLocal(rel) {
 			return errors.New("MISE_IGNORED_CONFIG_PATHS excludes the LayerCache mise drop-in")
 		}
 	}

@@ -212,3 +212,42 @@ func TestMiseIntegrationAllowsUnrelatedIgnorePaths(t *testing.T) {
 	t.Setenv("MISE_IGNORED_CONFIG_PATHS", "**/conf.d/*.toml:"+base+"-other:"+filepath.Join(base, "conf.d", "other*.toml")+":"+filepath.Join(base, "*"))
 	runCLI(t, "integration", "mise", "--config", cfg, "--apply")
 }
+
+func TestMiseIntegrationDiscoveryUsesConfiguredPath(t *testing.T) {
+	cfg, _ := setupLocalConfig(t)
+	home := filepath.Dir(cfg)
+	realDir := filepath.Join(home, "dotfiles")
+	link := filepath.Join(home, "mise")
+	if err := os.Mkdir(realDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MISE_CONFIG_DIR", link)
+	args := []string{"integration", "mise", "--config", cfg, "--json"}
+	for _, suffix := range []string{"conf.d/*.toml", "conf.d", "conf.d/layercache.toml"} {
+		t.Setenv("MISE_IGNORED_CONFIG_PATHS", filepath.Join(link, suffix))
+		for _, invocation := range [][]string{args, append(args, "--apply")} {
+			if _, _, err := callCLI(invocation...); err == nil || !strings.Contains(err.Error(), "MISE_IGNORED_CONFIG_PATHS") {
+				t.Errorf("configured ignore %q was missed: %v", suffix, err)
+			}
+		}
+	}
+	t.Setenv("MISE_IGNORED_CONFIG_PATHS", filepath.Join(realDir, "conf.d", "*.toml")+":"+filepath.Join(realDir, "conf.d"))
+	target := filepath.Join(realDir, "conf.d", "layercache.toml")
+	for _, invocation := range [][]string{args, append(args, "--apply")} {
+		out, _ := runCLI(t, invocation...)
+		var result struct{ Path string }
+		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Path != target {
+			t.Fatalf("expected canonical target %q, got %s", target, out)
+		}
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, "uninstall", "--config", cfg, "--preserve-cache", "--json")
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("canonical drop-in was not cleaned up: %v", err)
+	}
+}
