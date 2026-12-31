@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/bmatcuk/doublestar/v4"
+
 	"github.com/layercache/layercache/internal/config"
 	"github.com/layercache/layercache/internal/nativestores"
 )
@@ -177,6 +179,18 @@ func validateMiseDiscovery(target string) error {
 				return err
 			}
 			path = filepath.Join(home, strings.TrimPrefix(path[1:], "/"))
+		}
+		// Globs match the full config path. A match on a parent alone
+		// only excludes descendants for literal directory entries.
+		if strings.ContainsAny(path, "*?[{") {
+			match, err := doublestar.PathMatch(path, target)
+			if err != nil {
+				return fmt.Errorf("invalid MISE_IGNORED_CONFIG_PATHS glob: %w", err)
+			}
+			if match {
+				return errors.New("MISE_IGNORED_CONFIG_PATHS excludes the LayerCache mise drop-in")
+			}
+			continue
 		}
 		absolute, err := filepath.Abs(path)
 		if err != nil {

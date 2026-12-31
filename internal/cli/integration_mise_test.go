@@ -173,6 +173,11 @@ func TestMiseIntegrationRejectsDisabledDiscovery(t *testing.T) {
 		{"MISE_NO_CONFIG", "1"},
 		{"MISE_NO_CONFIG", "true"},
 		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/mise"},
+		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/mise/conf.d/*.toml"},
+		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/**/layercache.toml"},
+		{"MISE_IGNORED_CONFIG_PATHS", "**/conf.d/*.toml"},
+		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/mise/conf.d/{other,layercache}.toml"},
+		{"MISE_IGNORED_CONFIG_PATHS", "~/.config/mise/conf.d/[al]*.toml"},
 		{"MISE_IGNORED_CONFIG_PATHS", "/other:~/.config/mise/conf.d/layercache.toml"},
 	} {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
@@ -202,6 +207,6 @@ func TestMiseIntegrationAllowsUnrelatedIgnorePaths(t *testing.T) {
 	base := filepath.Join(filepath.Dir(cfg), "mise")
 	t.Setenv("MISE_CONFIG_DIR", base)
 	t.Setenv("MISE_NO_CONFIG", "false")
-	t.Setenv("MISE_IGNORED_CONFIG_PATHS", base+"-other:"+filepath.Join(base, "conf.d", "other.toml"))
+	t.Setenv("MISE_IGNORED_CONFIG_PATHS", base+"-other:"+filepath.Join(base, "conf.d", "other*.toml")+":"+filepath.Join(base, "*"))
 	runCLI(t, "integration", "mise", "--config", cfg, "--apply")
 }
