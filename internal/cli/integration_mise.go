@@ -89,6 +89,12 @@ func runMiseIntegration(ctx context.Context, args []string, stdout, stderr io.Wr
 		return err
 	}
 	target := filepath.Join(dir, "conf.d", "layercache.toml")
+	if integrationParentRedirected(target) {
+		return fmt.Errorf("refusing to use a redirected mise drop-in directory at %s", filepath.Dir(target))
+	}
+	if os.Getenv("MISE_GLOBAL_CONFIG_FILE") != "" {
+		fmt.Fprintln(stderr, "MISE_GLOBAL_CONFIG_FILE is set. This integration requires global conf.d discovery. Check the effective store with mise exec -- pnpm store path.")
+	}
 	root := filepath.Join(cfg.DataDir, nativestores.Directory)
 	contents, err := miseStores(root)
 	if err != nil {

@@ -129,3 +129,59 @@ func TestMiseIntegrationRejectsSharedOrRedirectedStores(t *testing.T) {
 		t.Fatal("accepted redirected store")
 	}
 }
+
+func TestMiseIntegrationLeavesRedirectedParentsAlone(t *testing.T) {
+	for _, redirect := range []string{"conf.d", "mise"} {
+		t.Run(redirect, func(t *testing.T) {
+			cfg, _ := setupLocalConfig(t)
+			base := filepath.Join(filepath.Dir(cfg), "mise")
+			t.Setenv("MISE_CONFIG_DIR", base)
+			args := []string{"integration", "mise", "--config", cfg, "--apply"}
+			runCLI(t, args...)
+			parent := filepath.Join(base, "conf.d")
+			if redirect == "mise" {
+				parent = base
+			}
+			moved := parent + "-moved"
+			if err := os.Rename(parent, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(moved, parent); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := callCLI(args...); err == nil {
+				t.Error("reapplied through a redirected parent")
+			}
+			_, stderr := runCLI(t, "uninstall", "--config", cfg, "--preserve-cache", "--json")
+			if !strings.Contains(stderr, "mise=left-redirected") {
+				t.Errorf("no cleanup warning: %s", stderr)
+			}
+			if link, err := os.Readlink(parent); err != nil || link != moved {
+				t.Errorf("replacement link changed: %q, %v", link, err)
+			}
+			if _, err := os.Stat(filepath.Join(base, "conf.d", "layercache.toml")); err != nil {
+				t.Errorf("redirected file not preserved: %v", err)
+			}
+		})
+	}
+}
+
+func TestMiseIntegrationReportsGlobalFileOverride(t *testing.T) {
+	cfg, _ := setupLocalConfig(t)
+	base := filepath.Dir(cfg)
+	t.Setenv("MISE_CONFIG_DIR", filepath.Join(base, "mise"))
+	override := filepath.Join(base, "custom.toml")
+	t.Setenv("MISE_GLOBAL_CONFIG_FILE", override)
+	if err := os.WriteFile(override, []byte("# user"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--json", "--apply"} {
+		_, warning := runCLI(t, "integration", "mise", "--config", cfg, flag)
+		if !strings.Contains(warning, "MISE_GLOBAL_CONFIG_FILE") || !strings.Contains(warning, "mise exec -- pnpm store path") {
+			t.Fatalf("missing discovery guidance: %s", warning)
+		}
+	}
+	if contents, err := os.ReadFile(override); err != nil || string(contents) != "# user" {
+		t.Fatalf("changed selected global file: %v", err)
+	}
+}

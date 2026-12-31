@@ -510,9 +510,20 @@ func cleanupOwnedIntegrations(ctx context.Context, cfg config.Config, preserveCa
 	return result, nil
 }
 
+// Integration targets are recorded under canonical directories. A later
+// symlink at any level is a user change, even if the file digest still matches.
+func integrationParentRedirected(path string) bool {
+	parent := filepath.Dir(path)
+	resolved, err := resolveThroughExistingAncestor(parent)
+	return err != nil || resolved != parent
+}
+
 func restoreOwnedIntegrationFile(record integrationRecord) (string, error) {
 	if record.Path == "" || record.Digest == "" || !record.OwnershipCaptured {
 		return "left-unproven", nil
+	}
+	if integrationParentRedirected(record.Path) {
+		return "left-redirected", nil
 	}
 	current, err := snapshotRegularFile(record.Path, 1<<20)
 	if err != nil {
