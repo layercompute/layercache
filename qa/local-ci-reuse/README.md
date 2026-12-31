@@ -45,3 +45,30 @@ offline-recovery or archive-digest assertions.
 The small fixture is an acceptance test, not a Phone performance benchmark.
 `--keep-workspace` retains its isolated installation for diagnosis. Treat the
 retained configuration files as temporary credentials.
+
+## Smoke test an existing Team profile
+
+Use a trusted LayerCache checkout, Node 24, pnpm 10.34.5 and a CLI with
+[remote-only support](../../docs/self-serve-cloud.md#existing-projects-and-operator-password-sign-in).
+Set `TEAM_PROFILE` to the absolute path of your existing remote-only Team
+writer configuration and `PROJECT_CHECKOUT` to its clean repository checkout.
+From the LayerCache root, run
+
+```bash
+pnpm --dir qa/fixtures/local-ci-reuse install --frozen-lockfile
+smoke="$PWD/qa/local-ci-reuse/team-smoke.mjs"
+(cd "$PROJECT_CHECKOUT" && layercache run --config "$TEAM_PROFILE" -- node "$smoke" --live)
+```
+
+`--live` writes two small, uniquely keyed cache entries. The smoke checks
+the CLI grant against the configured origin, project, repository and
+compatibility. Choose a Team project explicitly. The Turbo grant alone
+cannot distinguish Team from Personal membership.
+
+Expect JSON with `passed: true` and execution counts **2, 0, 2**. The
+[pinned Turbo fixture](../r2-native-oidc/README.md) must upload both tasks,
+restore identical archives and outputs in a fresh Workspace with writes
+disabled, then miss on a changed input. The smoke removes its temporary
+Workspaces and leaves remote entries to normal eviction. Share only stdout.
+This tests one writer's access. It does not prove a separate reader's
+permissions or guarantee retention.

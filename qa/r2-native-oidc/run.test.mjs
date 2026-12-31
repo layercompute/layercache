@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer, request } from 'node:http';
+import { promisify } from 'node:util';
+import { teamScope } from '../local-ci-reuse/team-smoke.mjs';
 import { assertAuthority, compatibility, configuration, httpSummary, observe, prepare, qualify, taskSummary } from './run.mjs';
 
 test('operator opt-in, exact event and actual non-default reader ref fail closed', () => {
@@ -150,10 +152,66 @@ test('only a completed reader POST events denial is optional', () => {
 });
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+async function exerciseTeamSmoke(root, origin, refuseWrites) {
+  const project = 'private-selector', repository = 'example/private', sub = 'github-id:123';
+  const config = join(root, 'team.json'), runId = `github-local:${sub}:run-synthetic`;
+  const profile = JSON.stringify({ teamUrl: origin, projectId: project, actionsRepository: repository,
+    compatibilityId: compatibility, remoteOnly: true, teamToken: 'unused-saved-token' });
+  writeFileSync(config, profile, { mode: 0o600 });
+  const token = patch => `lc2.${Buffer.from(JSON.stringify({ project, integration: 'turbo', compatibility,
+    repository, runId, sub, capabilities: ['write'], expiresAt: new Date(Date.now() + 120_000),
+    ...patch })).toString('base64url')}.synthetic-not-a-signature`;
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: root, LAYER_CACHE_CONFIG: config,
+    LAYER_CACHE_RUN_ID: runId, TURBO_API: origin, TURBO_TEAM: project, TURBO_TOKEN: token() };
+  assert.throws(() => teamScope([], env), /opt-in-required/);
+  assert.throws(() => teamScope(['--live'], { ...env, TURBO_API: 'https://other.example' }), /profile-mismatch/);
+  for (const patch of [{ project: 'other' }, { compatibility: 'other' }, { repository: 'other/repo' },
+    { integration: 'actions' }, { runId: 'other' }, { capabilities: ['read'] }, { capabilities: ['admin'] },
+    { expiresAt: new Date(0) }]) {
+    assert.throws(() => teamScope(['--live'], { ...env, TURBO_TOKEN: token(patch) }), /scoped-writer-required/);
+  }
+  const run = () => promisify(execFile)(process.execPath, [join(repo, 'qa/local-ci-reuse/team-smoke.mjs'), '--live'],
+    { cwd: root, env, timeout: 60_000 });
+  const { stdout, stderr } = await run();
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.passed, true);
+  assert.match(summary.scopeSHA256, /^[a-f0-9]{64}$/);
+  const [cold, warm, changed] = summary.scenarios;
+  assert.deepEqual(summary.archives.map(item => item.nativeKey), warm.tasks.map(task => task.nativeKey));
+  assert.ok(summary.archives.every(item => item.bytes > 0 && /^[a-f0-9]{64}$/.test(item.sha256)));
+  assert.deepEqual(summary.scenarios.map(step => step.executedTasks), [2, 0, 2]);
+  assert.equal(cold.http.artifactPUTs, 2);
+  assert.equal(warm.http.verifiedArchiveGETs, 2);
+  assert.deepEqual(cold.outputs, warm.outputs);
+  assert.equal(changed.http.artifactGETMisses, 2);
+  refuseWrites();
+  await assert.rejects(run, error => {
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /artifact-put-http-507/);
+    for (const secret of [root, project, origin, repository, runId, 'lc2.', 'unused-saved-token']) {
+      assert.ok(!(stdout + stderr + error.stderr).includes(secret));
+    }
+    return true;
+  });
+  const interrupted = run();
+  refuseWrites(() => interrupted.child.kill('SIGTERM'));
+  await assert.rejects(interrupted, error => {
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /smoke failed: interrupted/);
+    return true;
+  });
+  // An orphaned Turbo process can recreate .turbo/runs after early cleanup.
+  await delay(250);
+  assert.equal(readFileSync(config, 'utf8'), profile);
+  assert.deepEqual(readdirSync(root).filter(name => name.startsWith('layercache-team-smoke-')), []);
+}
+
 test('real locked Turbo waits for delayed alternate-profile events and preserves producer/reader controls', {
   skip: !existsSync(join(repo, 'qa/fixtures/local-ci-reuse/node_modules/.bin/turbo')),
-}, async () => {
+}, async t => {
   const root = mkdtempSync(join(tmpdir(), 'r2-native-local-control-')), objects = new Map();
+  let onNextPUT;
   let acceptedPUTs = 0, artifactPUTStatus = 200, rejectedPUTs = 0, metadataSuccesses = 0, failAlternateBody = false, modelCase = '';
   const provider = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -179,6 +237,8 @@ test('real locked Turbo waits for delayed alternate-profile events and preserves
       for await (const chunk of req) chunks.push(chunk);
       const bytes = Buffer.concat(chunks);
       assert.ok(bytes.length < 1 << 20);
+      onNextPUT?.();
+      onNextPUT = undefined;
       if (artifactPUTStatus !== 200) { rejectedPUTs++; res.writeHead(artifactPUTStatus).end('{}'); return; }
       objects.set(key, bytes); acceptedPUTs++; res.writeHead(200).end('{}'); return;
     }
@@ -283,6 +343,15 @@ test('real locked Turbo waits for delayed alternate-profile events and preserves
       } finally { rmSync(cfg.workspace, { recursive: true, force: true }); }
     }
     assert.equal(acceptedPUTs, 6);
+    await t.test('Team smoke checks a scoped writer, fresh restore, changed input and refused writes', async () => {
+      modelCase = '';
+      await exerciseTeamSmoke(root, `http://127.0.0.1:${provider.address().port}`, onRefusal => {
+        artifactPUTStatus = 507;
+        onNextPUT = onRefusal;
+      });
+      assert.equal(acceptedPUTs, 8);
+      assert.ok(rejectedPUTs > 0);
+    });
   } finally {
     await new Promise(resolve => { provider.close(resolve); provider.closeAllConnections(); });
     rmSync(root, { recursive: true, force: true });
