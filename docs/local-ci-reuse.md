@@ -29,6 +29,12 @@ can collect the invocation's run summaries.
 Nested commands that bypass LayerCache restore the caller's original Turbo
 cache policy, so ordinary workspace reuse remains available.
 
+Before sharing this setup with another developer, run the
+[Team handoff smoke](../qa/local-ci-reuse/README.md#smoke-test-an-existing-team-profile)
+against a remote-only Team profile. It tests a clean reader and a changed
+input with the pinned Turbo client. Repeat with the intended reader's own
+access before relying on cross-account sharing.
+
 After the child finishes, LayerCache checks only its successful cacheable task
 hashes in Team Cache. It republishes matching Local artifacts when needed and
 prints:
