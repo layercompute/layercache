@@ -830,29 +830,37 @@ func (store *Store) reconcileBlobs(ctx context.Context) error {
 			continue
 		}
 		shardPath := filepath.Join(root, shard.Name())
-		blobs, err := fs.ReadDir(store.files.FS(), shardPath)
+		// ReadDir on a file opened in os.Root eagerly stats every entry on
+		// Unix. Only potential orphans need inspection during recovery.
+		dir, err := store.files.Open(shardPath)
+		if err != nil {
+			return fmt.Errorf("open blob shard %s: %w", shard.Name(), err)
+		}
+		names, err := dir.Readdirnames(-1)
+		dir.Close()
 		if err != nil {
 			return fmt.Errorf("read blob shard %s: %w", shard.Name(), err)
 		}
-		for _, blob := range blobs {
-			if !isLowerHexName(blob.Name(), sha256.Size*2-2) {
+		for _, name := range names {
+			if !isLowerHexName(name, sha256.Size*2-2) {
 				continue
 			}
-			info, err := blob.Info()
+			digest := shard.Name() + name
+			if _, ok := referenced[digest]; ok {
+				continue
+			}
+			path := filepath.Join(shardPath, name)
+			info, err := store.files.Lstat(path)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
-				return fmt.Errorf("inspect blob %s/%s: %w", shard.Name(), blob.Name(), err)
+				return fmt.Errorf("inspect blob %s/%s: %w", shard.Name(), name, err)
 			}
 			if !info.Mode().IsRegular() {
 				continue
 			}
-			digest := shard.Name() + blob.Name()
-			if _, ok := referenced[digest]; ok {
-				continue
-			}
-			if err := store.files.Remove(filepath.Join(shardPath, blob.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := store.files.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove orphan blob %s: %w", digest, err)
 			}
 		}
