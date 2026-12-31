@@ -141,6 +141,7 @@ test('body truncation, stalls, byte limits and wrong digests retain strict relay
 test('only a completed reader POST events denial is optional', () => {
   const row = { kind: 'events', method: 'POST', artifact: false, status: 401, completeMs: 1, headersMs: 1,
     uploadBytes: 0, downloadBytes: 2, digestVerified: false, failed: false, rejectedRedirect: false };
+  assert.equal(httpSummary([], 'reader').deniedOptionalEvents, 0);
   assert.equal(httpSummary([row], 'reader').deniedOptionalEvents, 1);
   assert.throws(() => httpSummary([row], 'producer'), /unexpected-native-http-status/);
   for (const patch of [{ method: 'GET' }, { kind: 'status', method: 'GET' }, { kind: 'artifact', artifact: true }, { status: 403 }]) {
@@ -171,8 +172,12 @@ async function exerciseTeamSmoke(root, origin, refuseWrites) {
     { expiresAt: new Date(0) }]) {
     assert.throws(() => teamScope(['--live'], { ...env, TURBO_TOKEN: token(patch) }), /scoped-writer-required/);
   }
-  const run = () => promisify(execFile)(process.execPath, [join(repo, 'qa/local-ci-reuse/team-smoke.mjs'), '--live'],
-    { cwd: root, env, timeout: 60_000 });
+  // The model supplies the CLI environment above. Exercise the documented
+  // launcher too, without allowing a host CLI to exchange live credentials.
+  writeFileSync(join(root, 'layercache'), '#!/bin/sh\nset -eu\n[ "$3" = "$LAYER_CACHE_CONFIG" ]\nshift 4\nexec "$@"\n', { mode: 0o700 });
+  const run = () => promisify(execFile)(process.execPath,
+    [join(repo, 'qa/local-ci-reuse/run-team-smoke.mjs'), '--live', '--config', config, '--cwd', root],
+    { cwd: root, env: { ...env, PATH: root + ':' + env.PATH }, timeout: 60_000 });
   const { stdout, stderr } = await run();
   const summary = JSON.parse(stdout);
   assert.equal(summary.passed, true);
@@ -194,7 +199,8 @@ async function exerciseTeamSmoke(root, origin, refuseWrites) {
     }
     return true;
   });
-  const interrupted = run();
+  const interrupted = promisify(execFile)(process.execPath,
+    [join(repo, 'qa/local-ci-reuse/team-smoke.mjs'), '--live'], { cwd: root, env, timeout: 60_000 });
   refuseWrites(() => interrupted.child.kill('SIGTERM'));
   await assert.rejects(interrupted, error => {
     assert.equal(error.stdout, '');
@@ -204,14 +210,14 @@ async function exerciseTeamSmoke(root, origin, refuseWrites) {
   // An orphaned Turbo process can recreate .turbo/runs after early cleanup.
   await delay(250);
   assert.equal(readFileSync(config, 'utf8'), profile);
-  assert.deepEqual(readdirSync(root).filter(name => name.startsWith('layercache-team-smoke-')), []);
+  assert.deepEqual(readdirSync(root).filter(name => name.startsWith('layercache-team-')), []);
 }
 
 test('real locked Turbo waits for delayed alternate-profile events and preserves producer/reader controls', {
   skip: !existsSync(join(repo, 'qa/fixtures/local-ci-reuse/node_modules/.bin/turbo')),
 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'r2-native-local-control-')), objects = new Map();
-  let onNextPUT;
+  let onNextPUT, deniedReaderEvents = 0;
   let acceptedPUTs = 0, artifactPUTStatus = 200, rejectedPUTs = 0, metadataSuccesses = 0, failAlternateBody = false, modelCase = '';
   const provider = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -221,6 +227,7 @@ test('real locked Turbo waits for delayed alternate-profile events and preserves
       metadataSuccesses++; res.writeHead(200).end('{"status":"enabled"}'); return;
     }
     if (url.pathname.endsWith('/events')) {
+      if (claims.capabilities[0] === 'read') deniedReaderEvents++;
       if (claims.capabilities[0] === 'read' || modelCase === 'producer-events401') { req.resume(); res.writeHead(401).end('{}'); return; }
       metadataSuccesses++; req.resume();
       res.writeHead(200, { 'Content-Length': 2 }); res.flushHeaders();
@@ -259,7 +266,7 @@ test('real locked Turbo waits for delayed alternate-profile events and preserves
       modelCase = label;
       artifactPUTStatus = label === 'rejected-publication' ? 404 : 200;
       failAlternateBody = label === 'failed-alternate-body';
-      rejectedPUTs = 0; metadataSuccesses = 0;
+      rejectedPUTs = 0; metadataSuccesses = 0; deniedReaderEvents = 0;
       const temp = join(root, label); mkdirSync(temp);
       const event = join(temp, 'event.json'); writeFileSync(event, JSON.stringify({ repository: { default_branch: 'main' } }));
       const output = join(temp, 'output'); writeFileSync(output, '');
@@ -334,7 +341,10 @@ test('real locked Turbo waits for delayed alternate-profile events and preserves
         }
         if (mode === 'reader') {
           assert.equal(summary.deniedReadOnlyPUTStatus, 401);
-          assert.ok(summary.scenarios[0].http.deniedOptionalEvents > 0);
+          // Turbo can omit telemetry on any invocation. Account for every
+          // actual reader denial, independently of which command emitted it.
+          assert.equal(summary.scenarios.reduce((total, step) => total + step.http.deniedOptionalEvents, 0),
+            deniedReaderEvents);
         }
         const text = JSON.stringify(summary);
         for (const secret of [cfg.project, sample, cfg.origin, cfg.workspace, env.TURBO_TOKEN || 'synthetic-not-a-signature']) {

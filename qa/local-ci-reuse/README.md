@@ -56,8 +56,8 @@ From the LayerCache root, run
 
 ```bash
 pnpm --dir qa/fixtures/local-ci-reuse install --frozen-lockfile
-smoke="$PWD/qa/local-ci-reuse/team-smoke.mjs"
-(cd "$PROJECT_CHECKOUT" && layercache run --config "$TEAM_PROFILE" -- node "$smoke" --live)
+node qa/local-ci-reuse/run-team-smoke.mjs --live \
+  --config "$TEAM_PROFILE" --cwd "$PROJECT_CHECKOUT"
 ```
 
 `--live` writes two small, uniquely keyed cache entries. The smoke checks
@@ -72,3 +72,11 @@ disabled, then miss on a changed input. The smoke removes its temporary
 Workspaces and leaves remote entries to normal eviction. Share only stdout.
 This tests one writer's access. It does not prove a separate reader's
 permissions or guarantee retention.
+
+On Linux or macOS, supervise the launcher PID. It runs `layercache run`
+in a private process group. SIGINT, SIGTERM, CLI cancellation or a three-minute
+timeout stops the group before cleanup, with three seconds for graceful exit.
+Cancellation cannot undo uploads already accepted by the server.
+
+To check cancellation on loopback with synthetic credentials, install the
+fixture above and run `LAYERCACHE_BIN=/absolute/path/to/layercache node --test qa/local-ci-reuse/team-smoke.test.mjs`.

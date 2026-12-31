@@ -41,7 +41,8 @@ export function teamScope(args, env) {
 
 async function smoke(scope, env, signal) {
   const root = mkdtempSync(join(tmpdir(), 'layercache-team-smoke-'));
-  let observer;
+  let observer, closing;
+  const closeRelay = () => closing ??= observer?.close();
   try {
     const tools = { PATH: env.PATH, HOME: env.HOME, TMPDIR: root, XDG_CONFIG_HOME: root,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', TURBO_TELEMETRY_DISABLED: '1' };
@@ -54,6 +55,9 @@ async function smoke(scope, env, signal) {
     const profile = 'smoke-' + randomBytes(16).toString('hex');
     const clientToken = randomBytes(32).toString('hex');
     observer = await observe(scope.origin, env.TURBO_TOKEN, scope.loopback ? requestHTTP : undefined, clientToken);
+    // Stop accepting uploads immediately, even while Turbo is winding down.
+    signal.throwIfAborted();
+    signal.addEventListener('abort', closeRelay, { once: true });
     const scenarios = [];
     const fixture = workspace => nativeScenarios({
       cfg: { workspace, counter: join(root, 'executions'), project: scope.project, profile },
@@ -82,7 +86,8 @@ async function smoke(scope, env, signal) {
     if (refusal) throw new Error(`artifact-${refusal.method.toLowerCase()}-http-${refusal.status}`);
     throw error;
   } finally {
-    try { await observer?.close(); }
+    signal.removeEventListener('abort', closeRelay);
+    try { await closeRelay(); }
     finally { rmSync(root, { force: true, recursive: true }); }
   }
 }
