@@ -116,6 +116,18 @@ A successful PUT says only that the endpoint accepted the bytes. Check
 availability independently from another process. A lookup returns the same
 verified key as offline verification, or exits nonzero with no verdict.
 
+With a remote-only profile, use the same CLI executable for both commands.
+
+```sh
+layercache run --config team.json -- layercache receipt lookup \
+  --expect expected.json --trust executor.json --max-age 15m
+```
+
+Each invocation still exchanges credentials for a fresh scoped grant.
+The wrapper skips the optional start and finish observations for this
+lookup because it executes no task. A current-slot hit needs one exchange
+and one GET. Credential refresh and earlier slots can add requests.
+
 The raw DSSE JSON is the entire body of a private Team artifact at
 `/v8/artifacts/lc-receipt-v1-<key>-<slot>`. The slot is Unix time divided
 by 900, rounded down, at the verified signed completion time. Retrying
