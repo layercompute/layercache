@@ -29,12 +29,14 @@ node --test qa/relay-attestations.test.mjs
 The default window covers the last eight hours. Use inclusive UTC bounds
 such as `--since 2026-12-29T05:30:00Z --until 2026-12-29T06:00:00Z` to
 inspect a specific interval after the [Celesto migration](https://github.com/relayphone/relay/commit/52131d4d67d82922cc318d9a1e2233a7450672c6).
-Each invocation reads at most 100 pushes and 48 attempts, makes at most
+Each invocation reads at most 100 pushes and 48 main attempts, makes at most
 98 GitHub API calls and reads only aggregate job logs, capped at 1 MiB
-each. Narrow the interval on truncation or omissions. Recheck pending
+each. After the main inventories and logs, the report uses up to two
+remaining calls per audio pair for PR run and job metadata. Narrow the
+interval on truncation, omissions or unverified runners. Recheck pending
 runs. Cancelled attempts supply no fresh evidence.
 
-The [Relay planner](https://github.com/relayphone/relay/blob/693d7572290b1a61178dbc029f6bf4d47de5ab0d/scripts/ci/check-attestation.mjs)
+The [Relay planner](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/scripts/ci/check-attestation.mjs)
 verifies signatures and exact inputs at planning time. The report trusts
 that verdict. It cannot verify a signature from a log. It matches each
 observed pass to a first-attempt main job, runner label and required steps.
@@ -45,16 +47,75 @@ before interpreting zero observed disagreements.
 
 `missReasons` separates GitHub metadata and identity failures from LayerCache
 responses. A lookup exception alone cannot identify the failing service.
-After [Relay changed its audio runner](https://github.com/relayphone/relay/commit/bce35536a7543efa413670a7571e1eae777407c4),
-the report and portal require `celesto-xl` for unit-audio. Earlier passes on
-`celesto-large` now count as `incompatibleRunner` for that job.
 
 `current` requires unchanged toolchain files against the reported main SHA.
 `previousToolchain` lists older agreements separately with the changed inputs.
 `meetsObservationTarget` requires ten current agreements per job, zero
 disagreements and complete evidence in the requested interval. Follow
-[Relay's rollout policy](https://github.com/relayphone/relay/blob/693d7572290b1a61178dbc029f6bf4d47de5ab0d/docs/ci-performance.md#rollout-and-rollback)
+[Relay's rollout policy](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/docs/ci-performance.md#rollout-and-rollback)
 and verify the live PR identity and mismatch control separately.
+
+### Audio runner compatibility
+
+[Relay routes audio](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/.github/workflows/check.yml#L1345-L1352)
+independently on the PR and main. A first attempt can use `relay-agent37-4x`.
+Retries and runs without a fresh pool heartbeat use `celesto-xl`. Only the
+exact singleton `["celesto-xl"]` is approved in the Relay project and report.
+The self-hosted OIDC callers are the PR aggregate and main planner. Their
+identities give no approval to a new audio worker.
+
+`jobs["unit-audio"].runnerPairs` reports the two observed labels for signed
+comparisons and first-attempt receipt misses that name a PR run. A signed
+failure on a retry is checked too. The report requires one successful
+same-repository PR Check, its full marker and all four audio proof steps.
+The log omits the PR attempt, so a rerun leaves the original attempt uncertain.
+Recollect older observations that lack either label.
+
+| `policy` | Interpretation |
+| --- | --- |
+| `approved` | Both jobs used the approved label. Only a verified receipt can support a comparison. |
+| `differentRunners` | The labels differ. Do not compare the outcomes. |
+| `outsidePolicy` | Both labels match but the project has not approved that runner. |
+| `unverified` | The report lacks exact evidence or recognizes no unique label. Unknown labels stay private. |
+
+An unverified signed pass blocks the observation target. A signed failure
+without a comparable runner remains a blocking `invalid` gap. An unsigned
+404 stays a `missingReceipt` miss regardless of the labels. Only the
+[operator diagnostics](#reading-resolver-diagnostics) distinguish server failures.
+
+On December 31 from 07:30:53 to 21:12:38 UTC, the report inspected 36
+completed main runs in 88 reads. One [Celesto PR](https://github.com/relayphone/relay/actions/runs/52988916662/job/164066701967)
+had a signed pass and [main used Agent37](https://github.com/relayphone/relay/actions/runs/52990655138/job/164072611835).
+Three Agent37 pairs returned 404 on main runs
+[53002989675](https://github.com/relayphone/relay/actions/runs/53002989675/job/164118983322),
+[53022004120](https://github.com/relayphone/relay/actions/runs/53022004120/job/164181899909)
+and [53033800997](https://github.com/relayphone/relay/actions/runs/53033800997/job/164221235980).
+The older portal sampled `toolchain` within each of those three planner
+jobs. That category included label mismatches. The other 32 runs lacked a
+decision. Zero audio comparisons qualified.
+
+#### Qualify a different audio runner
+
+1. Keep `PHONE_CI_ATTESTATIONS=observe` and every audio check running.
+   Have Relay CI verify the worker identity, isolation and proof coverage.
+   Require explicit project operator approval for the new label and policy.
+2. After approval, replace only `policy.labels["unit-audio"]` with
+   `["relay-agent37-4x"]` in the protected Relay deployment. Two entries
+   would require both labels on one job. Preserve the project, repository ID,
+   caller environment, signing key, workflow and verified step requirements.
+   Align the report's approved label and tests with the deployment. Restart
+   the portal and use a **new** full PR because a restart clears observations.
+3. Confirm the PR identity was recorded, the planner verified the receipt
+   and both audio jobs ran on that exact label. Test rejection of a different
+   label. Start a separate window with ten current agreements, no disagreements
+   and complete evidence. Restore the earlier singleton and report together
+   to roll back, then collect new observations.
+4. Keep audio out of enforcement. The [planner resolves receipts](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/.github/workflows/check.yml#L212-L243)
+   before [checking capacity](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/.github/workflows/check.yml#L368-L391).
+   Relay would first need to verify that the planned main runner matches
+   the signed PR runner before omitting any audio job.
+
+### Historical baseline
 
 On December 29 at 21:00 UTC, the [first](https://github.com/relayphone/relay/actions/runs/52363381800/job/161966019867),
 [second](https://github.com/relayphone/relay/actions/runs/52444696003/job/162241576323),
@@ -143,7 +204,7 @@ padded Base64.
 The [resolver](../../internal/attest/toolchain.go) reads two nonrecursive
 GitHub trees at the verified merge tree and its `.github` directory. It
 requires a complete response for each requested object, an actions tree,
-and three ordinary files. It sorts the Fallow job's runner labels and
+and three ordinary files. It sorts the selected PR job's runner labels and
 requires an exact match to the operator's approved set. The aggregate
 job's runner can differ. The toolchain digest covers the UTF-8 bytes of
 this compact JSON in the displayed order without a trailing newline.
@@ -366,9 +427,13 @@ waiting on a shared GitHub read), receipt load, store and total resolution.
 Zero can mean a phase was skipped or took less than one millisecond.
 `issued` means a missing receipt was verified and stored. `hit` means the
 existing receipt passed fresh checks. Neither proves the caller skipped work.
-For example, `step` means a required step was missing, repeated the wrong
-number of times or unsuccessful. `github_read` means the server could not
-obtain complete GitHub evidence. The response stays empty on a miss.
+The result `runner_labels` means the PR job's sorted label list failed
+the exact project policy before the digest check. `toolchain` means the
+labels matched but toolchain digest verification failed. Earlier versions
+reported both as `toolchain`. The result `step` means a required step was
+missing, repeated the wrong number of times or unsuccessful. `github_read`
+means the server could not obtain complete GitHub evidence. The response
+stays empty on a miss.
 
 Each registry accepts at most 64 samples per one-minute window, once per
 job, result and deadline flag. A background writer holds at most 64 samples,
