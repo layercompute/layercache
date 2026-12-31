@@ -181,15 +181,47 @@ host mounts. It passes only the fixed command and test environment. It
 rejects symlinks, submodules, node_modules and archive attribute overrides.
 A Linux file lock in the operator directory serializes equal task keys
 across local worktrees. A waiting process verifies the receipt itself.
-A failed producer leaves no success. Later requests can read published
-proof from other machines. Concurrent cold requests on separate hosts
-can still execute twice. A timeout or nonzero exit means run normally.
+A failed producer leaves no success. A timeout or nonzero exit means
+run normally.
+
 If publication fails, the next verified local hit retries the same signed
 bytes under the lock. Only a successful PUT records the envelope digest
 locally. That marker only suppresses repeat uploads. It cannot authorize
-reuse, extend freshness or guarantee retention. Only lookup and publication
-acquire a scoped Team grant. Local verification of an acknowledged result
-works offline.
+reuse, extend freshness or guarantee retention. Local verification of an
+acknowledged result works offline.
+
+### Coordinate cold requests across hosts
+
+After both local and Team verification miss, the supervisor starts a
+helper under one scoped `layercache run` grant. Use a remote-only Team
+profile with write access, matching project and compatibility, the same
+trusted executor pin and synchronized clocks. The helper competes for
+`/v8/artifacts/lc-receipt-claim-v1-<key>-<Unix minute>`. It writes a
+random 128-bit owner ID and reads the immutable winner back from Team
+storage, including after HTTP 409. A claim contains no test verdict.
+
+The winner renews in each new minute while the supervisor is active.
+Contenders respect the previous minute during rollover and poll for signed
+evidence with delays up to 15 seconds. After a crash, a claim stops
+blocking new producers within two minutes. The supervisor caps the Team
+wait at 23 minutes and independently verifies the exact receipt again
+before reporting reuse. Missing proof means fresh execution. Clock skew,
+eviction, interrupted renewal, unavailable storage or a timeout can cause
+duplicate work. Required checks always run.
+
+A second caller on the same host waits up to 47 minutes 30 seconds for
+the local lock. This covers the holder's 23-minute Team wait, a fresh
+Docker run of up to 22 minutes 30 seconds, and two minutes for image
+inspection, receipt verification and publication. If the lock still
+times out, the wrapper exits without a verdict.
+
+Run `node --test qa/local-ci-reuse/relay-executor.test.mjs` on Linux
+for two isolated state roots and a loopback Team fixture. For a live
+observation, start the enrolled wrapper simultaneously on two hosts with
+empty, independent `state/` directories and the same cold task key.
+Count suite starts across both hosts. Expect one start, one `executed`
+and one `reused` for the same key, then verify the signed receipt from a
+third clean reader. Keep existing state and active lock files intact.
 
 To retire a pin, remove consumer enrollment first, stop new invocations
 and let active tasks finish. Only then remove the private state directory

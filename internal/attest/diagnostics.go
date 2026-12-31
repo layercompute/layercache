@@ -20,7 +20,8 @@ var (
 	errJob            = errors.New("ineligible PR job")
 	errMarker         = errors.New("missing or ambiguous full PR marker")
 	errJobID          = errors.New("ambiguous test job")
-	errToolchain      = errors.New("job labels or toolchain digest mismatch")
+	errRunnerLabels   = errors.New("job runner labels outside policy")
+	errToolchain      = errors.New("toolchain digest mismatch")
 	errStep           = errors.New("missing required test step")
 	errMissingJob     = errors.New("required PR job missing")
 )
@@ -41,6 +42,8 @@ func evidenceResult(err error) string {
 		return "marker"
 	case errJobID:
 		return "job_id"
+	case errRunnerLabels:
+		return "runner_labels"
 	case errToolchain:
 		return "toolchain"
 	case errStep:

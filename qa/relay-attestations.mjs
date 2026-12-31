@@ -1,13 +1,14 @@
-// Read only Relay's main Check aggregates. The planner verifies the DSSE receipt.
+// Read Relay's main Check aggregates and audio job metadata. The planner verifies DSSE.
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const exec = promisify(execFile);
 const repo = "relayphone/relay";
+const workflow = ".github/workflows/check.yml";
 const migration = "2026-12-28T09:41:46Z";
 const inputs = [".github/actions", ".node-version", "package.json", "pnpm-lock.yaml"];
-// Relay scripts/ci/check-attestation.mjs and .github/workflows/check.yml at bce35536a7.
+// Relay scripts/ci/check-attestation.mjs at a26dab0d5c and the approved project labels.
 const checks = {
   unit: ["celesto-xl", {
     "Verify production admission through both real CLI entrypoints": 1,
@@ -91,7 +92,7 @@ export function decisions(log) {
 
 function complete(job, run, attempt) {
   return positive(job.id) && job.run_id === run.id && job.run_attempt === attempt &&
-    job.head_sha === run.head_sha && job.head_branch === "main" && job.workflow_name === "Check" &&
+    job.head_sha === run.head_sha && job.head_branch === run.head_branch && job.workflow_name === "Check" &&
     job.status === "completed";
 }
 
@@ -100,6 +101,67 @@ function stepsPassed(job, required) {
     const matches = job.steps.filter(step => step.name === name);
     return matches.length === count && matches.every(s => s.status === "completed" && s.conclusion === "success");
   });
+}
+
+// Recognizing a routing label here never approves it for receipt qualification.
+function audioLabel(job) {
+  const labels = job?.labels;
+  return Array.isArray(labels) && labels.length === 1 &&
+    ["celesto-large", "celesto-xl", "relay-agent37-4x"].includes(labels[0]) ? labels[0] : "unknown";
+}
+
+async function checkPRWorkflow(run, mainHead, api) {
+  requireEvidence(typeof run.path === "string");
+  const [file, ref, extra] = run.path.split("@");
+  requireEvidence(file === workflow && extra === undefined);
+  if (ref === undefined || ref === "main" || ref === "refs/heads/main") return;
+  requireEvidence(/^refs\/pull\/[1-9]\d*\/merge$/.test(ref));
+  // Match the resolver's commit association. Merged runs can have an empty pull_requests array.
+  const pulls = await api(`commits/${mainHead}/pulls?per_page=2`);
+  requireEvidence(Array.isArray(pulls) && pulls.length === 1);
+  const [pr] = pulls;
+  requireEvidence(positive(pr.number) && ref === `refs/pull/${pr.number}/merge` &&
+    stamp(pr.merged_at) && pr.merge_commit_sha === mainHead && pr.base?.ref === "main" &&
+    own(pr.base.repo) && own(pr.head?.repo) && pr.head.sha === run.head_sha && pr.head.ref === run.head_branch);
+}
+
+async function prAudioLabel(id, mainHead, api) {
+  const run = await api(`actions/runs/${id}`);
+  // The aggregate records the PR run ID without its attempt. Never guess after a rerun.
+  requireEvidence(run.id === id && run.run_attempt === 1 && run.event === "pull_request" &&
+    run.name === "Check" && own(run.repository) &&
+    own(run.head_repository) && sha(run.head_sha) && typeof run.head_branch === "string" && run.head_branch &&
+    run.status === "completed" && run.conclusion === "success");
+  await checkPRWorkflow(run, mainHead, api);
+  const { total_count, jobs } = await api(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
+  requireEvidence(total_count === jobs.length && jobs.length <= 100);
+  const passed = name => {
+    const matches = jobs.filter(j => j.name === name);
+    requireEvidence(matches.length === 1 && complete(matches[0], run, 1) && matches[0].conclusion === "success");
+    return matches[0];
+  };
+  const gate = passed("check"), job = passed("unit-audio");
+  const markers = gate.steps.filter(s => /^Full PR [a-f0-9]{40}$/.test(s.name));
+  requireEvidence(gate.id !== job.id && markers.length === 1 && markers[0].status === "completed" &&
+    markers[0].conclusion === "success" && stepsPassed(job, checks["unit-audio"][1]));
+  return audioLabel(job);
+}
+
+async function checkAudioRunners(observation, api) {
+  const pair = observation.audio;
+  try {
+    pair.prLabel = await prAudioLabel(pair.pr, observation.head, api);
+  } catch {
+    // Missing metadata or exhausted read budget affects only the audio comparison.
+    pair.prLabel = "unknown";
+  }
+  pair.policy = pair.prLabel === "unknown" || pair.mainLabel === "unknown" ? "unverified" :
+    pair.prLabel !== pair.mainLabel ? "differentRunners" :
+    pair.prLabel !== checks["unit-audio"][0] ? "outsidePolicy" : "approved";
+  if (!pair.signed || pair.policy === "approved") return;
+  // Keep a signed failure blocking even when no runner comparison is possible.
+  observation.result["unit-audio"] = observation.result["unit-audio"] === "disagreement" ? "invalid" :
+    pair.policy === "unverified" ? "unverifiedRunner" : "incompatibleRunner";
 }
 
 // Relay's planner, registry and receipt verifier at beed4a7239. Keep log text
@@ -205,7 +267,20 @@ async function inspect(run, attempt, api, changedInputs) {
   const signed = Object.values(result).filter(v => typeof v === "object");
   requireEvidence(new Set(signed.map(v => v.pr)).size <= 1 &&
     new Set(signed.map(v => v.key)).size === signed.length);
-  return { run: run.id, attempt, gate: gate.id, head: run.head_sha, result, missReasons,
+  const row = rows.get("unit-audio"), verdict = result["unit-audio"];
+  const firstPair = attempt === 1 && (typeof verdict === "object" || verdict === "incompatibleRunner" ||
+    missReasons["unit-audio"] === "missingReceipt");
+  let audio;
+  if ((firstPair || verdict === "disagreement") && row.mode === "observe" && row.left_out === false &&
+      positive(row.run) && row.run < run.id) {
+    const matches = jobs.filter(j => j.name === "unit-audio");
+    const job = matches[0];
+    const fresh = matches.length === 1 && complete(job, run, attempt) && job.conclusion === row.main &&
+      ["success", "failure"].includes(row.main);
+    audio = { pr: row.run, signed: row.proven, main: fresh ? row.main : "unknown",
+      mainLabel: fresh ? audioLabel(job) : "unknown" };
+  }
+  return { run: run.id, attempt, gate: gate.id, head: run.head_sha, result, missReasons, audio,
     changed: signed.length ? await changedInputs(run.head_sha) : [] };
 }
 
@@ -229,7 +304,7 @@ export async function collect({ relay, until = utc(Date.now()),
   const pending = [], cancelled = [], omitted = [], attempts = [];
   for (const run of runs) {
     requireEvidence(positive(run.id) && positive(run.run_attempt) && sha(run.head_sha) &&
-      run.name === "Check" && run.path === ".github/workflows/check.yml" && run.event === "push" &&
+      run.name === "Check" && run.path === workflow && run.event === "push" &&
       run.head_branch === "main" && own(run.repository) && own(run.head_repository) &&
       stamp(run.created_at) && run.created_at >= since && run.created_at <= until);
     if (run.status !== "completed") pending.push(run.id);
@@ -261,6 +336,12 @@ export async function collect({ relay, until = utc(Date.now()),
   }
   await Promise.all([worker(), worker(), worker()]);
   observations.sort((a, b) => a.run - b.run || a.attempt - b.attempt);
+  // Keep the main inventory complete, then prioritize signed comparisons over miss diagnostics.
+  for (const signed of [true, false]) {
+    for (const observation of observations) {
+      if (observation.audio?.signed === signed) await checkAudioRunners(observation, api);
+    }
+  }
   return { since, until, main, total, calls, pending, cancelled: cancelled.length, omitted: [...new Set(omitted)].sort(),
     truncated: total > runs.length, observations };
 }
@@ -278,6 +359,14 @@ export function summarize({ observations, ...window }) {
       gaps[reason] = (gaps[reason] ?? 0) + 1;
     }
     for (const [run, attempts] of runs) {
+      // Recheck stored observations against today's approved label. Older reports
+      // recorded only the main runner and cannot establish a comparable pair.
+      if (name === "unit-audio" && attempts.some(({ result, attempt, audio }) =>
+        (result[name] === "disagreement" || (attempt === 1 && typeof result[name] === "object")) &&
+        (audio?.signed !== true || audio.prLabel !== checks[name][0] || audio.mainLabel !== checks[name][0]))) {
+        gap("unverifiedRunner");
+        continue;
+      }
       const conflict = attempts.find(o => o.result[name] === "disagreement");
       if (conflict) {
         disagreements.push({ run, gate: conflict.gate });
@@ -320,9 +409,11 @@ export function summarize({ observations, ...window }) {
     jobs[name] = {
       current, previousToolchain: evidence.length - current, disagreements, gaps, missReasons, evidence,
       meetsObservationTarget: completeWindow && !gaps.invalid && !gaps.missing && !gaps.missingFirstAttempt &&
-        !disagreements.length && current >= 10,
+        !gaps.unverifiedRunner && !disagreements.length && current >= 10,
     };
   }
+  jobs["unit-audio"].runnerPairs = observations.filter(o => o.audio)
+    .map(({ run, attempt, audio }) => ({ run, attempt, ...audio }));
   return { ...window, inspectedRuns: runs.size, jobs };
 }
 

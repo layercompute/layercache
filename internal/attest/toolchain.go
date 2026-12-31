@@ -29,14 +29,17 @@ func approvedLabels(labels []string) bool {
 	return true
 }
 
-func (tc toolchain) matches(labels, approved []string, want string) bool {
+func (tc toolchain) verify(labels, approved []string, want string) error {
 	tc.Labels = slices.Clone(labels)
 	slices.Sort(tc.Labels)
 	if !approvedLabels(approved) || !slices.Equal(tc.Labels, approved) {
-		return false
+		return errRunnerLabels
 	}
 	data, err := json.Marshal(tc)
-	return err == nil && hash(data) == want
+	if err != nil || hash(data) != want {
+		return errToolchain
+	}
+	return nil
 }
 
 type gitTree struct {
