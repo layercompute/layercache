@@ -1,0 +1,242 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/layercache/layercache/internal/attest"
+	"github.com/layercache/layercache/internal/remote"
+)
+
+func receiptLookupArgs(fixtures ...receiptFixture) []string {
+	args := []string{"receipt", "lookup"}
+	for _, f := range fixtures {
+		args = append(args, "--expect", f.expected, "--trust", f.pin)
+	}
+	return args
+}
+
+func serveReceiptLookups(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture" ||
+			!strings.HasPrefix(r.URL.Path, "/v8/artifacts/lc-receipt-v1-") {
+			t.Error("unexpected request or grant")
+			w.WriteHeader(403)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("TURBO_API", server.URL)
+	t.Setenv("TURBO_TOKEN", "fixture")
+	t.Setenv("TURBO_TEAM", "example/team")
+}
+
+func TestReceiptLookupBatch(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	var fixtures []receiptFixture
+	var keys []string
+	for i := range 8 {
+		f := signedReceipt(t, receiptTask(fmt.Sprintf("test-%d", i)), now, now.Add(time.Minute))
+		fixtures = append(fixtures, f)
+		keys = append(keys, f.key)
+	}
+
+	// No response can complete until every distinct first GET is in flight.
+	// Force the first requested task to need a second slot.
+	allStarted := make(chan struct{})
+	var requests atomic.Int32
+	var hits [8]atomic.Int32
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		for i, f := range fixtures {
+			if !strings.HasPrefix(r.URL.Path, "/v8/artifacts/lc-receipt-v1-"+f.key+"-") {
+				continue
+			}
+			n := hits[i].Add(1)
+			if n == 1 && requests.Add(1) == 8 {
+				close(allStarted)
+			}
+			select {
+			case <-allStarted:
+			case <-r.Context().Done():
+				return
+			}
+			if i == 0 && n == 1 {
+				w.WriteHeader(404)
+				return
+			}
+			w.Write(f.data)
+			return
+		}
+		t.Error("unknown task")
+		w.WriteHeader(403)
+	})
+	var out bytes.Buffer
+	want := `{"verified":true,"keys":["` + strings.Join(keys, `","`) + `"]}` + "\n"
+	if err := Run(t.Context(), receiptLookupArgs(fixtures...), &out, io.Discard); err != nil || out.String() != want || hits[0].Load() != 2 {
+		t.Fatalf("batch lookup: %v, stdout=%s, first task GETs=%d", err, out.String(), hits[0].Load())
+	}
+}
+
+func TestReceiptLookupRejectsInvalidBatchBeforeGET(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	makeFixture := func(task attest.Task) receiptFixture {
+		return signedReceipt(t, task, now, now.Add(time.Minute))
+	}
+	a, b := makeFixture(receiptTask("a")), makeFixture(receiptTask("b"))
+	otherProject := receiptTask("c")
+	otherProject.Project = "another/team"
+	otherRepository := receiptTask("c")
+	otherRepository.Repository = "example/other"
+	duplicate := receiptTask("a")
+	duplicate.Command = []string{"different"}
+	tooMany := []receiptFixture{a, b}
+	for i := range 7 {
+		tooMany = append(tooMany, makeFixture(receiptTask(fmt.Sprint(i))))
+	}
+	badPin := makeFixture(receiptTask("bad"))
+	pin, err := os.ReadFile(badPin.pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badPin.pin, bytes.Replace(pin, []byte(`"publicKey":"`), []byte(`"publicKey":"!`), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(404)
+	})
+	for name, args := range map[string][]string{
+		"empty set":           receiptLookupArgs(),
+		"missing trust":       append(receiptLookupArgs(a), "--expect", b.expected),
+		"extra trust":         append(receiptLookupArgs(a), "--trust", b.pin),
+		"empty file":          append(receiptLookupArgs(a), "--expect", "", "--trust", b.pin),
+		"wrong pin":           append(receiptLookupArgs(a), "--expect", b.expected, "--trust", a.pin),
+		"bad key":             receiptLookupArgs(a, badPin),
+		"wrong project":       receiptLookupArgs(a, makeFixture(otherProject)),
+		"other repository":    receiptLookupArgs(a, makeFixture(otherRepository)),
+		"duplicate key":       receiptLookupArgs(a, a),
+		"duplicate task":      receiptLookupArgs(a, makeFixture(duplicate)),
+		"too many":            receiptLookupArgs(tooMany...),
+		"zero age":            append(receiptLookupArgs(a, b), "--max-age", "0"),
+		"excess age":          append(receiptLookupArgs(a, b), "--max-age", "61m"),
+		"invalid expectation": append(receiptLookupArgs(a), "--expect", b.pin, "--trust", b.pin),
+	} {
+		var out bytes.Buffer
+		err := Run(t.Context(), args, &out, io.Discard)
+		if err == nil || ExitCode(err) != 1 || errors.Is(err, remote.ErrMiss) || out.Len() != 0 || calls.Load() != 0 {
+			t.Errorf("%s: %v, stdout=%s, GETs=%d", name, err, out.String(), calls.Load())
+		}
+	}
+}
+
+func TestReceiptLookupFreshnessAfterAllReads(t *testing.T) {
+	start := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	expiry := start.Add(time.Second)
+	a := signedReceipt(t, receiptTask("a"), start, expiry)
+	b := signedReceipt(t, receiptTask("b"), start, start.Add(time.Minute))
+	var reads atomic.Int32
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if strings.Contains(r.URL.Path, a.key) {
+			w.Write(a.data)
+		} else {
+			w.Write(b.data)
+		}
+	})
+	for _, at := range []time.Time{expiry.Add(-time.Nanosecond), expiry} {
+		reads.Store(0)
+		samples := 0
+		now := func() time.Time {
+			samples++
+			if samples == 1 {
+				return start
+			}
+			if reads.Load() != 2 {
+				t.Error("sampled verification time before both GETs")
+			}
+			return at
+		}
+		var out bytes.Buffer
+		err := lookupReceipts(t.Context(), []string{a.expected, b.expected}, []string{a.pin, b.pin}, time.Minute, &out, now)
+		if samples != 2 || (err == nil) != at.Before(expiry) || (out.Len() > 0) != (err == nil) || errors.Is(err, remote.ErrMiss) {
+			t.Errorf("at %v: %v, samples=%d stdout=%s", at, err, samples, out.String())
+		}
+	}
+}
+
+func TestReceiptLookupMissRequiresValidSiblings(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	a := signedReceipt(t, receiptTask("missing"), now, now.Add(time.Minute))
+	b := signedReceipt(t, receiptTask("b"), now, now.Add(time.Minute))
+	untrusted := signedReceipt(t, receiptTask("b"), now, now.Add(time.Minute))
+	stale := signedReceipt(t, receiptTask("stale"), now.Add(-15*time.Minute), now.Add(time.Minute))
+	for _, tc := range []struct {
+		name    string
+		sibling receiptFixture
+		status  int
+		data    []byte
+		exit    int
+	}{
+		{"verified", b, 200, b.data, 3},
+		{"missing", b, 404, nil, 3},
+		{"forbidden", b, 403, nil, 1},
+		{"unavailable", b, 503, nil, 1},
+		{"malformed", b, 200, []byte(`{"passed":true}`), 1},
+		{"empty", b, 200, nil, 1},
+		{"oversized", b, 200, append(slices.Clone(b.data), bytes.Repeat([]byte(" "), attest.MaxBytes)...), 1},
+		{"untrusted", b, 200, untrusted.data, 1},
+		{"stale", stale, 200, stale.data, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var siblingReads atomic.Int32
+			serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, a.key) {
+					w.WriteHeader(404)
+					return
+				}
+				siblingReads.Add(1)
+				w.WriteHeader(tc.status)
+				w.Write(tc.data)
+			})
+			var out bytes.Buffer
+			err := Run(t.Context(), receiptLookupArgs(a, tc.sibling), &out, io.Discard)
+			if err == nil || ExitCode(err) != tc.exit || errors.Is(err, remote.ErrMiss) != (tc.exit == 3) || out.Len() != 0 {
+				t.Fatalf("got %v, exit %d, stdout=%s", err, ExitCode(err), out.String())
+			}
+			if tc.status != 404 && siblingReads.Load() != 1 {
+				t.Fatalf("looked past a non-404: %d GETs", siblingReads.Load())
+			}
+		})
+	}
+}
+
+func TestReceiptLookupCanceledBatch(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	a := signedReceipt(t, receiptTask("a"), now, now.Add(time.Minute))
+	b := signedReceipt(t, receiptTask("b"), now, now.Add(time.Minute))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	})
+	var out bytes.Buffer
+	err := Run(ctx, receiptLookupArgs(a, b), &out, io.Discard)
+	if !errors.Is(err, context.Canceled) || ExitCode(err) != 1 || out.Len() != 0 {
+		t.Fatalf("got %v, stdout=%s", err, out.String())
+	}
+}

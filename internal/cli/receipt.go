@@ -22,17 +22,28 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	flags := flag.NewFlagSet("receipt "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	if args[0] == "lookup" {
+		var expects, trusts stringList
+		flags.Var(&expects, "expect", fmt.Sprintf("trusted planner task JSON (repeat with --trust for up to %d tasks)", maxReceiptLookups))
+		flags.Var(&trusts, "trust", "independently pinned managed executor JSON for the corresponding --expect")
+		maxAge := flags.Duration("max-age", defaultReceiptAge, "maximum time since task completion")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("receipt lookup takes no positional arguments")
+		}
+		return lookupReceipts(ctx, expects, trusts, *maxAge, stdout, time.Now)
+	}
 	expect := flags.String("expect", "", "trusted planner task JSON")
 	var envelope, trust string
 	var maxAge time.Duration
 	if args[0] != "key" {
-		age := 15 * time.Minute
+		age := defaultReceiptAge
 		if args[0] == "verify" {
 			age = attest.MaxTaskAge
 		}
-		if args[0] != "lookup" {
-			flags.StringVar(&envelope, "envelope", "", "candidate DSSE receipt file")
-		}
+		flags.StringVar(&envelope, "envelope", "", "candidate DSSE receipt file")
 		flags.StringVar(&trust, "trust", "", "independently pinned managed executor JSON")
 		flags.DurationVar(&maxAge, "max-age", age, "maximum time since task completion")
 	}
@@ -42,11 +53,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if flags.NArg() != 0 || *expect == "" {
 		return errors.New("expected --expect FILE and no positional arguments")
 	}
-	input, err := readAttestation(*expect)
-	if err != nil {
-		return err
-	}
-	task, err := attest.ParseTask(input)
+	task, err := readReceiptTask(*expect)
 	if err != nil {
 		return err
 	}
@@ -58,7 +65,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		_, err = fmt.Fprintln(stdout, key)
 		return err
 	}
-	if trust == "" || (args[0] != "lookup" && envelope == "") {
+	if trust == "" || envelope == "" {
 		return errors.New("missing executor trust or receipt file")
 	}
 	pin, err := readAttestation(trust)
@@ -66,24 +73,19 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	var client *remote.TurboClient
-	if args[0] != "verify" {
+	if args[0] == "publish" {
 		if os.Getenv("TURBO_TEAM") != task.Project || maxAge <= 0 || maxAge > attest.MaxTaskAge {
 			return errors.New("invalid managed task project or freshness limit")
 		}
-		client, err = remote.NewScopedTurboClient(os.Getenv("TURBO_API"), os.Getenv("TURBO_TOKEN"))
+		client, err = receiptClient()
 		if err != nil {
-			return errors.New("missing or invalid scoped Team transport")
+			return err
 		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 4*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, receiptTimeout)
 		defer cancel()
 	}
-	var data []byte
-	if args[0] == "lookup" {
-		data, err = fetchReceipt(ctx, client, key, time.Now(), maxAge)
-	} else {
-		data, err = readAttestation(envelope)
-	}
+	data, err := readAttestation(envelope)
 	if err != nil {
 		return err
 	}
@@ -101,6 +103,28 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	return json.NewEncoder(stdout).Encode(map[string]any{"verified": true, "key": key})
 }
+
+func readReceiptTask(path string) (attest.Task, error) {
+	input, err := readAttestation(path)
+	if err != nil {
+		return attest.Task{}, err
+	}
+	return attest.ParseTask(input)
+}
+
+func receiptClient() (*remote.TurboClient, error) {
+	client, err := remote.NewScopedTurboClient(os.Getenv("TURBO_API"), os.Getenv("TURBO_TOKEN"))
+	if err != nil {
+		return nil, errors.New("missing or invalid scoped Team transport")
+	}
+	return client, nil
+}
+
+const (
+	defaultReceiptAge = 15 * time.Minute
+	receiptTimeout    = 4 * time.Second
+	maxReceiptLookups = 8
+)
 
 // Team entries are immutable. Never let an expired result occupy a key forever.
 // A slot is a lookup hint only. The caller verifies the exact signed task and age.
