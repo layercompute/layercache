@@ -22,6 +22,14 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Native dependency caches for mise and LayerFleet on shared Macs.**
+  Owner: LayerCache CLI. The M1 worker runs with a fixed PATH and previously
+  had no pnpm, CocoaPods or XcodeGen there. Support a private, reversible
+  mise environment with consistent native cache locations and no secrets.
+  Verify cold and offline installs, tool switching, accounting, protection
+  of user edits and uninstall. Native store retention, compiler replay and
+  cross-machine publication have separate acceptance criteria.
+
 - [ ] **Recover missed Turbo publications after transient host pressure.**
   December 30, LayerCache Turbo action owner. [Relay Check](https://github.com/relayphone/relay/actions/runs/52793006038/job/163412712656)
   lost three successful mobile uploads to HTTP 507. Preserve host and pool

@@ -268,6 +268,49 @@ bin/layercache integration turbo --apply --json
 
 The integration owns only `.turbo/config.json`'s `apiUrl` field and preserves unrelated edits. Run Turbo through `layercache run` so its short-lived credential stays out of files and command output.
 
+## Native package and build caches with mise
+
+After local setup, preview the per-user settings and apply them explicitly.
+The integration needs mise with global `conf.d` and environment template
+support. It can run with the Local Cache daemon stopped.
+
+```sh
+layercache integration mise --json
+layercache integration mise --apply
+mise exec -- pnpm store path
+native_root=$(layercache integration mise --json | jq -r .nativeRoot)
+layercache storage inspect --path "$native_root"
+```
+
+The only mise file written is `conf.d/layercache.toml` under
+`MISE_CONFIG_DIR` (default `$XDG_CONFIG_HOME/mise` or `~/.config/mise`).
+Use a new shell, a mise shim or `mise exec` to pick up the defaults.
+Select tool versions independently, for example with
+`mise exec node@24 pnpm@10 -- pnpm store path`.
+
+Each client uses its own directory under `<data-dir>/native-stores`.
+The defaults cover pnpm 10–12, npm, Yarn Classic, pip, uv, the Go build
+cache and CocoaPods downloads. pnpm 10 reads `npm_config_store_dir`,
+which can trigger an unknown-setting warning in npm. Newer pnpm reads
+`pnpm_config_store_dir`. The templates preserve explicit job variables,
+including LayerFleet's `XCR_PNPM_STORE_DIR`. Environment defaults can
+take precedence over native configuration files. Use the client's explicit
+CLI option or supply the variable before starting mise to select another
+store. Keep the pnpm store on the checkout volume for efficient imports.
+
+Native clients control validation, format and retention. These local
+stores are outside the artifact quota and free-space admission checks.
+Storage inspection reports them separately. No background cleanup,
+credential transfer or remote publication is enabled. Project outputs
+such as `node_modules`, Yarn PnP loaders and DerivedData stay local to
+their builds. LayerFleet can continue to pin its Xcode adapter separately.
+
+Remove the drop-in to disable these defaults and open a fresh shell.
+Reapplying refuses to replace an edited or unrelated file.
+`layercache uninstall --preserve-cache` removes the unchanged owned
+drop-in and retains the stores. Uninstalling with `--delete-cache`
+also removes the stores inside the owned data directory.
+
 ## GitHub Actions cache v1
 
 The daemon implements the GitHub Actions cache v1 reserve, ranged-upload, commit, lookup, and archive-download flow. Exact keys, ordered restore-key prefixes, current/default ref scoping, first-writer-wins behavior, and Team Cache warming are covered.
