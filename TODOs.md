@@ -60,7 +60,7 @@ records the proposal; implementation and actual-device savings remain open.
   before and 57.3 ms after. Timing varied under load. The artifact and
   Xcode cache tests passed. The original Mac still needs qualification.
 
-- [ ] **Recover missed Turbo publications after transient host pressure.**
+- [x] **Recover missed Turbo publications after transient host pressure.**
   December 30, LayerCache Turbo action owner. [Relay Check](https://github.com/relayphone/relay/actions/runs/52793006038/job/163412712656)
   lost three successful mobile uploads to HTTP 507. Preserve host and pool
   reserves. Qualify an opt-in, bounded retry for trusted main pushes using
@@ -79,8 +79,20 @@ records the proposal; implementation and actual-device savings remain open.
   An isolated LayerCache server accepted both original archives
   (`eb4726a09065a1bd`, `91107740fb9e20b2`). After deleting the outputs,
   Turbo restored both remotely with identical SHA-256 digests and the
-  execution counter stayed at two. Production recovery and a trusted
-  workflow trial are still pending. [Limits and opt-in](action/turbo/README.md#retry-missing-uploads-on-trusted-main-pushes).
+  execution counter stayed at two.
+
+  December 30 at 21:10 UTC the [merged retry](https://github.com/layercompute/layercache/commit/9d1987a020c1a0abe818d50ecdc4e2def7d20dbc)
+  recovered the same two missing archives on the live Team profile. Both
+  HEADs returned 404 and both PUTs returned 200. Native Turbo restored
+  both outputs remotely with matching SHA-256 digests and no new executions.
+  Relay adopted the pin in [#5662](https://github.com/relayphone/relay/pull/5662)
+  and extended it in [#5712](https://github.com/relayphone/relay/pull/5712).
+  The [trusted main run](https://github.com/relayphone/relay/actions/runs/52879297688/job/163705558144)
+  passed after adoption. A later [clean reader](https://github.com/relayphone/relay/actions/runs/53032192387/job/164211499566)
+  restored all five workflow groups. Those hits alone cannot show whether
+  an upload needed a retry. The native evidence producer remains excluded
+  from retries. Preserve retained handoffs for its required outputs.
+  [Limits and opt-in](action/turbo/README.md#retry-missing-uploads-on-trusted-main-pushes).
 
 - [ ] **Make verified, paired projects ready for LayerFleet automatically.**
   December 26, LayerCache portal owner. Both control planes paired Relay.
@@ -410,6 +422,57 @@ records the proposal; implementation and actual-device savings remain open.
   enabling routine use.
 
 - [ ] **Qualify test-result reuse before runner allocation.**
+  December 31 handoff, LayerCache and Relay CI owners. Qualify all five
+  mobile groups with exact inventories. Prove concurrent callers share one execution,
+  measure Team verification including authorization, and verify changed
+  inputs run fresh. Publish repeatable setup and rollback instructions.
+  Track independent check comparisons before enabling CI enforcement.
+
+  The [Team smoke test](https://github.com/layercompute/layercache/commit/33aaf2bddc4e3936abd480aeaea8d05ecbfa49cc)
+  restored both Turbo tasks with identical bytes on a clean reader and
+  ran both fresh on changed inputs. The [observation supervisor](https://github.com/layercompute/layercache/commit/8e4e2e3eb7802305d19422c607dc88adc9c31dd4)
+  let four isolated callers share one execution of a separate Relay test
+  through the Team service on one machine. Verify separate hosts before
+  claiming cross-host savings. See [live evidence](docs/ci-optimization/relay-reuse-trial.md).
+
+  [Hosted receipt lookup](https://github.com/layercompute/layercache/commit/8d96c2704ca2bd6647d3283e175b79488464da4f)
+  passed 15 checks. On December 31, four live misses with fresh
+  authorization took 831, 821, 752
+  and 818 ms. The previous binary took 1289, 976, 1014 and 1201 ms.
+  All eight returned a confirmed miss without a verdict. The separate
+  Node observer took 3341 ms to return five misses through the wrapper.
+  The [batch lookup](https://github.com/layercompute/layercache/commit/3a5ec6f1b2254949b8f36b9b14407d9105c5bcd2)
+  passed all 13 required checks. After installation on the advisory
+  coordinator, five live all-miss batches took 542–665 ms including
+  authorization. Each batch covered all five groups. Time verified hits too.
+
+  The [independent main job](https://github.com/relayphone/relay/actions/runs/53022603860/job/164182362858)
+  ran 28 invocations fresh on the same mobile tree. All 113 file runs,
+  15,083 passes and 4,255 skips agreed with the [baseline job](https://github.com/relayphone/relay/actions/runs/53036852016/job/164226816766),
+  which ran eight invocations fresh. These establish expected counts only.
+  The full repository trees differ and have separate receipt keys.
+
+  On the [original baseline](https://github.com/relayphone/relay/commit/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1),
+  two fresh shared runs failed. The synthetic recorder needed to execute
+  from a temporary directory mounted with `noexec` in the sandbox.
+  Repeat all groups with the checked-in test helper. Keep the sandbox
+  restrictions and require the complete reviewed inventory before signing.
+
+  [PR-to-main comparison](docs/ci-optimization/check-attestations.md) through
+  December 31 at 21:12 UTC found four agreements each for unit, tooling,
+  Fallow and desktop. No disagreement surfaced. No audio pair qualified.
+  [The first audio job](https://github.com/relayphone/relay/actions/runs/52990655138/job/164081051099)
+  changed runner classes. [Later jobs](https://github.com/relayphone/relay/actions/runs/53033800997/job/164221235980)
+  used Agent37 outside the approved signer policy. LayerCache and Relay CI
+  owners must align runner qualification, verify the mismatch control
+  and collect ten current pairs per check before enabling that check.
+
+  The [runner audit](https://github.com/layercompute/layercache/commit/e37757db342083503a7277dcfcd9f5e2c9c8a6c2)
+  now checks both audio runners before counting an agreement. A follow-up
+  from 21:12:39 through 22:12:19 UTC found two completed main runs without
+  signed decisions, seven cancellations and two pending runs. No new pair
+  qualified. The signer policy and required CI jobs remain unchanged.
+
   December 30, LayerCache and Relay CI owners. Avoid redispatching a
   freshly completed mobile workflow task. Require an independently pinned
   managed executor and exact inputs, dependency closure, argv, toolchain,
