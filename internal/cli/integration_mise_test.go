@@ -184,6 +184,7 @@ func TestMiseIntegrationRejectsDisabledDiscovery(t *testing.T) {
 			cfg, data := setupLocalConfig(t)
 			home := filepath.Dir(cfg)
 			base := filepath.Join(home, ".config", "mise")
+			t.Chdir(home)
 			t.Setenv("HOME", home)
 			t.Setenv("MISE_CONFIG_DIR", base)
 			t.Setenv(tc.key, tc.value)
@@ -206,7 +207,8 @@ func TestMiseIntegrationAllowsUnrelatedIgnorePaths(t *testing.T) {
 	cfg, _ := setupLocalConfig(t)
 	base := filepath.Join(filepath.Dir(cfg), "mise")
 	t.Setenv("MISE_CONFIG_DIR", base)
+	t.Chdir(t.TempDir())
 	t.Setenv("MISE_NO_CONFIG", "false")
-	t.Setenv("MISE_IGNORED_CONFIG_PATHS", base+"-other:"+filepath.Join(base, "conf.d", "other*.toml")+":"+filepath.Join(base, "*"))
+	t.Setenv("MISE_IGNORED_CONFIG_PATHS", "**/conf.d/*.toml:"+base+"-other:"+filepath.Join(base, "conf.d", "other*.toml")+":"+filepath.Join(base, "*"))
 	runCLI(t, "integration", "mise", "--config", cfg, "--apply")
 }

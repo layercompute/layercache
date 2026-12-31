@@ -180,10 +180,14 @@ func validateMiseDiscovery(target string) error {
 			}
 			path = filepath.Join(home, strings.TrimPrefix(path[1:], "/"))
 		}
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
 		// Globs match the full config path. A match on a parent alone
 		// only excludes descendants for literal directory entries.
 		if strings.ContainsAny(path, "*?[{") {
-			match, err := doublestar.PathMatch(path, target)
+			match, err := doublestar.PathMatch(absolute, target)
 			if err != nil {
 				return fmt.Errorf("invalid MISE_IGNORED_CONFIG_PATHS glob: %w", err)
 			}
@@ -191,10 +195,6 @@ func validateMiseDiscovery(target string) error {
 				return errors.New("MISE_IGNORED_CONFIG_PATHS excludes the LayerCache mise drop-in")
 			}
 			continue
-		}
-		absolute, err := filepath.Abs(path)
-		if err != nil {
-			return err
 		}
 		ignored, err := resolveThroughExistingAncestor(absolute)
 		if err != nil {
