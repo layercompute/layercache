@@ -61,7 +61,7 @@ Usage:
   layercache vm-route issue [options]
   layercache receipt key --expect FILE
   layercache receipt verify --expect FILE --trust FILE --envelope FILE [--max-age 1h]
-  layercache receipt lookup --expect FILE --trust FILE [--max-age 15m]
+  layercache receipt lookup --expect FILE --trust FILE [--expect FILE --trust FILE ...] [--max-age 15m]
   layercache receipt publish --expect FILE --trust FILE --envelope FILE [--max-age 15m]
   layercache attest key --expect FILE
   layercache attest verify --expect FILE --envelope FILE --public-key BASE64 [--max-age 24h]
@@ -151,8 +151,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 // ExitCode preserves a child process's non-zero status through layercache run.
-// All Layer Cache command and configuration failures use the conventional
-// generic failure status instead.
+// Batch receipt misses have a distinct status. Other command and
+// configuration failures use the conventional generic failure status.
 func ExitCode(err error) int {
 	type exitCoder interface {
 		ExitCode() int

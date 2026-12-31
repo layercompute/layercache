@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -85,28 +86,52 @@ func (t Task) Key() (string, error) {
 // VerifyTask requires an operator pin supplied separately from the candidate.
 // It returns the signed completion time only after checking the entire task.
 func VerifyTask(data, trust []byte, expected Task, now time.Time, maxAge time.Duration) (time.Time, error) {
-	key, err := expected.Key()
+	verifier, err := NewTaskVerifier(trust, expected)
 	if err != nil {
 		return time.Time{}, err
+	}
+	return verifier.Verify(data, now, maxAge)
+}
+
+// TaskVerifier binds an expectation to its independent pin before lookup.
+// A missing candidate must never mask invalid trust.
+type TaskVerifier struct {
+	expected Task
+	key      string
+	executor string
+	public   ed25519.PublicKey
+}
+
+func NewTaskVerifier(trust []byte, expected Task) (TaskVerifier, error) {
+	key, err := expected.Key()
+	if err != nil {
+		return TaskVerifier{}, err
 	}
 	var pin taskTrust
 	if decode(trust, &pin) != nil || pin.Project != expected.Project || pin.Repository != expected.Repository ||
 		pin.Task != expected.Task || !taskLabel(pin.Executor) {
-		return time.Time{}, errors.New("missing or mismatched managed task trust")
+		return TaskVerifier{}, errors.New("missing or mismatched managed task trust")
 	}
 	public, err := base64.StdEncoding.Strict().DecodeString(pin.PublicKey)
 	if err != nil || len(public) != ed25519.PublicKeySize || strings.ContainsAny(pin.PublicKey, "\r\n") {
-		return time.Time{}, errors.New("invalid managed executor public key")
+		return TaskVerifier{}, errors.New("invalid managed executor public key")
 	}
-	body, err := verifyEnvelope(data, public)
+	expected.Command = slices.Clone(expected.Command)
+	return TaskVerifier{expected: expected, key: key, executor: pin.Executor, public: public}, nil
+}
+
+func (v TaskVerifier) Key() string { return v.key }
+
+func (v TaskVerifier) Verify(data []byte, now time.Time, maxAge time.Duration) (time.Time, error) {
+	body, err := verifyEnvelope(data, v.public)
 	if err != nil {
 		return time.Time{}, err
 	}
 	var s taskStatement
 	if decode(body, &s) != nil || s.Type != statementType || s.PredicateType != TaskPredicateType ||
-		len(s.Subject) != 1 || s.Subject[0].Name != expected.Repository || len(s.Subject[0].Digest) != 1 ||
-		s.Subject[0].Digest["sha256"] != key || !reflect.DeepEqual(s.Predicate.Task, expected) ||
-		s.Predicate.Executor != pin.Executor || s.Predicate.Result != "success" {
+		len(s.Subject) != 1 || s.Subject[0].Name != v.expected.Repository || len(s.Subject[0].Digest) != 1 ||
+		s.Subject[0].Digest["sha256"] != v.key || !reflect.DeepEqual(s.Predicate.Task, v.expected) ||
+		s.Predicate.Executor != v.executor || s.Predicate.Result != "success" {
 		return time.Time{}, errors.New("receipt does not match the required managed task")
 	}
 	p := s.Predicate

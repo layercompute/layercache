@@ -29,6 +29,7 @@ publisher overhead, coverage changes and the limits of each observation.
 | Small source edits rerun a large test command | Split useful groups inside the existing task graph | [Task reuse](task-reuse.md) |
 | Restoring generated reports causes more misses | Correct the declared input/output boundary | [Task reuse](task-reuse.md#stop-generated-evidence-from-invalidating-its-own-producer) |
 | A developer just ran the same deterministic tests | Publish native task results, keep normal CI commands and fresh fallbacks | [Local to CI](task-reuse.md#publish-locally-then-consume-with-the-same-profile) |
+| Separate authorization for each managed task in a plan | Verify the complete ordered set with one scoped grant | [Batch receipt lookup](receipt-lookup.md) |
 | Independent setup/check commands run in sequence | Measure native parallel steps on the same runner | [Upstream techniques](upstream-techniques.md#run-independent-steps-on-the-same-runner) |
 | CPU, memory or swap saturates | Bound nested workers and compare runner sizes by whole-job cost | [Measurement](measurement.md) and [task concurrency](task-reuse.md#bound-concurrency-at-every-level) |
 | Native compiler hits are high but jobs remain long | Time dependency setup, linking, packaging and runtime checks | [Native builds](native-builds.md) |
