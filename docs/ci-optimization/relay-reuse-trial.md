@@ -1,4 +1,4 @@
-# Relay Team Cache qualification on December 31, 2026
+# Relay Team Cache qualification, December 31, 2026 to January 1, 2027
 
 Use the [local CI setup](../local-ci-reuse.md) to share ordinary Turbo
 outputs. The [Team smoke test](https://github.com/layercompute/layercache/commit/33aaf2bddc4e3936abd480aeaea8d05ecbfa49cc)
@@ -97,10 +97,40 @@ had 27 failures in the WhatsApp recorder test. A focused probe reproduced
 The test had written an executable helper there. Running the probe on an
 executable mount reached the recording phase in 86 ms.
 
-For the next trial, the test runs the helper from the checkout and keeps
-recordings in temporary storage. The production recorder, sandbox mounts
-and test selection are unchanged. The local trial tree is
-`0ecfd1d3d9c91c67cd7105eb9ad6e6e1c5a60b2c`. Both plans selected the
-same five groups. Their Team keys are distinct from the original tree.
-All five individual lookups reported misses. No result from the original
-revision can qualify this one.
+The [recorder fix](https://github.com/relayphone/relay/commit/9b80070b0a28189fb109562a76d80fc49626579f)
+runs the helper from the checkout and keeps recordings in temporary
+storage. Applying only that commit's changes under `apps/mobile/test/workflows`
+and `scripts/ci` to the initial revision reproduced the trial tree
+`0ecfd1d3d9c91c67cd7105eb9ad6e6e1c5a60b2c`. This excludes an unrelated
+lint configuration change. The production recorder, sandbox mounts and
+test selection stayed unchanged. Two clean plans selected the same five
+groups. All five Team lookups missed on the new tree.
+
+The [managed executor](https://github.com/relayphone/relay/blob/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1/scripts/ci/managed-executor/run.mjs)
+ran each group fresh on Linux amd64. Every ordered invocation and count
+matched the [independent CI job](https://github.com/relayphone/relay/actions/runs/53022603860/job/164182362858).
+Elapsed seconds exclude time waiting for a worker.
+
+| Group | Invocations | File runs | Passed | Skipped | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 16 | 51 | 1,991 | 93 | 1,004 |
+| Native WhatsApp | 2 | 16 | 5,823 | 3,087 | 1,789 |
+| Native navigation | 2 | 2 | 1,807 | 584 | 985 |
+| Shared | 7 | 33 | 1,873 | 63 | 809 |
+| Web WhatsApp | 1 | 11 | 3,589 | 428 | 817 |
+
+These runs established the expected inventories. They issued no receipts.
+The longest run finished 11 seconds inside the sandbox timeout. The web
+group waited 22,717 seconds for local capacity. Neither queue time nor
+execution time here measures savings on a hosted runner.
+
+On January 1 at 06:21 UTC the Relay CI owner enabled the
+[pre-dispatch observer](https://github.com/relayphone/relay/blob/d90b01748dab4bcd75d0d471aeb0215a94e0ac27/.github/workflows/check.yml#L325-L365)
+and read back both repository variables. The public pin file had SHA-256
+`1b6a6fc7d99589255ca13c84c815688b99faa48daecc67f21803eb04939f4000`.
+The observer uses read-only access on eligible pull requests. It cannot
+remove required checks. Offline replay kept all three shards when the
+receipts were absent and when the plan required native evidence.
+To stop new observations, clear `PHONE_CI_MOBILE_OBSERVE_ABI` and
+`PHONE_CI_MOBILE_PIN` in Relay. Let existing jobs finish before retiring
+the coordinator.
