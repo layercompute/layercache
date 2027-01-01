@@ -22,7 +22,20 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
-- [ ] **Admit large bursts of Xcode action hits without evicting live graphs.**
+- [ ] **Keep quota checks fast while filling a compiler cache.** January 1,
+  2027, LayerCache Local Cache owner. The [Relay Pro build](https://github.com/relayphone/relay/actions/runs/53174923105)
+  logged CAS timeouts during a cold fill. The [beta.19 writer](https://github.com/layercompute/layercache/blob/49286de6f57ebe5363b774a1fee0c41640a99df0/internal/artifact/store.go#L306-L412)
+  scans every entry and blob under its write lock for each new blob.
+  [Transactional totals](internal/artifact/usage.go) now charge each blob
+  once and each alias separately. [Tests](internal/artifact/quota_test.go)
+  compare against both scans across migration, two handles, rollback and
+  eviction. The [Linux fixture](internal/artifact/usage_test.go) measured
+  median writes of 168.7 ms before and 56.1 ms after at 20,000 entries.
+  [Method and samples](docs/evidence/local-quota-20270101.md). Qualify a
+  signed worker on the same Mac before attributing any change in timeouts
+  to quota accounting.
+
+- [x] **Admit large bursts of Xcode action hits without evicting live graphs.**
   January 1, 2027, LayerCache Local Cache owner. The [Relay M1 replay](https://github.com/relayphone/relay/actions/runs/53141858483)
   on Xcode 27.3 (27C47), LayerFleet 0.1.425 and LayerCache beta.18 returned
   4,342 of 4,608 app action lookups and all 1,043 test action lookups. The
@@ -30,9 +43,13 @@ records the proposal; implementation and actual-device savings remain open.
   failed at 8,192 owners on `9a514c4` and passed with the higher
   [owner bound](internal/artifact/read_leases.go). Both artifact and Xcode
   package suites, focused race checks and vet passed on Linux.
-  Validate the change with a signed worker replay
-  of the same source and toolchain. Require zero quota misses, unchanged
-  digest and expiry checks, all 137 tests and a comparison of job time.
+  [LayerCache beta.19](https://github.com/layercompute/layercache/commit/49286de6f57ebe5363b774a1fee0c41640a99df0)
+  kept digest and expiry checks in place. The [signed 0.1.429 M1 replay](https://github.com/relayphone/relay/actions/runs/53164071821)
+  on the same tree and Xcode returned all 5,651 actions and 8,227 objects
+  with no misses or writes. All 137 tests passed. The native job took
+  695 s versus 411 s on 0.1.425. The hit target passed, but elapsed time
+  regressed in this pair. The [retained product replay](https://github.com/relayphone/relay/actions/runs/53165661817)
+  ran all 137 tests in a 254 s job with zero Xcode build invocations.
 
 - [x] **Native dependency caches for mise and LayerFleet on shared Macs.**
   LayerCache CLI owner, 2026-12-31. Local source

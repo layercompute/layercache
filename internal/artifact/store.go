@@ -217,6 +217,10 @@ func openStore(ctx context.Context, files *os.Root, metadataDir string, maxBytes
 			return nil, fmt.Errorf("initialize Local Cache metadata: %w", err)
 		}
 	}
+	if err := initializeUsage(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize Local Cache usage: %w", err)
+	}
 	store := &Store{
 		db: db, root: files.Name(), files: files, maxBytes: maxBytes, maxMetadataBytes: metadataBudget(maxBytes), minFreeBytes: minFreeBytes,
 		probeSpace:      probe,
@@ -452,7 +456,7 @@ func (store *Store) Head(ctx context.Context, key Key) (Entry, error) {
 
 func (store *Store) Usage(ctx context.Context) (int64, error) {
 	var usage int64
-	if err := store.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM artifacts`).Scan(&usage); err != nil {
+	if err := store.db.QueryRowContext(ctx, `SELECT blob_bytes FROM artifact_usage WHERE id = 1`).Scan(&usage); err != nil {
 		return 0, fmt.Errorf("read Local Cache usage: %w", err)
 	}
 	return usage, nil
@@ -516,10 +520,7 @@ func readMetadataUsage(ctx context.Context, query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (int64, error) {
 	var usage int64
-	err := query.QueryRowContext(ctx, `SELECT COALESCE(SUM(
-		length(integration) + length(project) + length(compatibility) + length(native_key) +
-		length(version) + length(ref_scope) + length(digest) + length(metadata_json) + 160
-	), 0) FROM cache_entries`).Scan(&usage)
+	err := query.QueryRowContext(ctx, `SELECT metadata_bytes FROM artifact_usage WHERE id = 1`).Scan(&usage)
 	if err != nil {
 		return 0, fmt.Errorf("read Local Cache metadata usage: %w", err)
 	}
