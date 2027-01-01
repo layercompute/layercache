@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/layercache/layercache/internal/config"
@@ -63,6 +64,41 @@ func TestServerLocksDataDirectoryBeforeStartupCleanup(t *testing.T) {
 	t.Cleanup(func() { _ = third.Close() })
 	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("new owner did not clean abandoned staging: %v", err)
+	}
+}
+
+func TestServerReturnsActionsStorageErrorAndReleasesLock(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Config{
+		Role: "local", DataDir: t.TempDir(), MaxBytes: 1 << 20,
+		ProjectID: "github.com/acme/widget", LocalToken: "local-token",
+		CompatibilityID: "linux-amd64-schema1", ActionsRepository: "acme/widget",
+		ActionsRef: "refs/heads/main", ActionsDefaultRef: "refs/heads/main",
+	}
+	staging := filepath.Join(cfg.DataDir, "actions-staging")
+	if err := os.WriteFile(staging, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := New(t.Context(), cfg)
+	if instance != nil {
+		_ = instance.Close()
+		t.Fatal("server started with a file blocking Actions staging")
+	}
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != staging || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("startup error = %v, want ENOTDIR for %s", err, staging)
+	}
+
+	if err := os.Remove(staging); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("restart after clearing Actions staging: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

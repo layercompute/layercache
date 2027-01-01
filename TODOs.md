@@ -2305,6 +2305,17 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## Delivered baseline
 
+- [x] **Return the Actions storage error when server startup fails.**
+  January 1, 2027, LayerCache server owner. The [startup regression](https://github.com/layercompute/layercache/blob/fe9de75975467f6b3b40d80e91eace23ea1b92d5/internal/server/runtime_lock_test.go#L70-L103)
+  reproduced a nil receiver panic twice on `be477a2`. The [server fix](https://github.com/layercompute/layercache/blob/fe9de75975467f6b3b40d80e91eace23ea1b92d5/internal/server/server.go#L298-L314)
+  registers local and cloud Actions storage only after a successful open.
+  On Linux with Go 1.26.11, startup returned `ENOTDIR` for a file blocking
+  `actions-staging` and succeeded in the same directory after its removal.
+  Three consecutive regression runs passed. With small test fixtures on a
+  disk above the free-space reserve, `go test -count=1` and `go vet` passed
+  for `internal/server`, `internal/actionscache` and `internal/cloud`.
+  Local source qualification only. No live PostgreSQL or S3 checks.
+
 - [x] **Reuse Go compilation across Team Cache image rebuilds.** December 28,
   LayerCache image owner. On an isolated BuildKit 0.35.1 builder, the
   [Go 1.26.11 cache mount](https://github.com/layercompute/layercache/blob/05c371d494c99a79207fc488c1d321f4e5861439/Dockerfile#L9-L11)
