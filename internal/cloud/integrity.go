@@ -48,7 +48,13 @@ var integrityConstraints = []struct{ table, name, definition string }{
 // across commits, including cancellation. It is never returned to a pool.
 func (store *Store) migrateIntegrity(ctx context.Context) error {
 	var done bool
-	const completed = `SELECT EXISTS (SELECT FROM layercache_schema_migrations WHERE version=2)`
+	// A dropped transfer column also drops its CHECK. addMissingColumns
+	// restores the column, but a prior v2 marker cannot attest to the check.
+	const completed = `SELECT EXISTS (SELECT FROM layercache_schema_migrations WHERE version=2)
+		AND EXISTS (SELECT FROM pg_constraint WHERE conrelid='layercache_uploads_v1'::regclass
+			AND conname='upload_identity_v2' AND convalidated)
+		AND EXISTS (SELECT FROM pg_constraint WHERE conrelid='layercache_blob_read_leases_v1'::regclass
+			AND conname='read_identity_v2' AND convalidated)`
 	if err := store.database.QueryRowContext(ctx, completed).Scan(&done); err != nil || done {
 		return err
 	}
@@ -82,9 +88,6 @@ func (store *Store) migrateIntegrity(ctx context.Context) error {
 	if err = conn.QueryRow(ctx, completed).Scan(&done); err != nil || done {
 		return err
 	}
-	if _, err = conn.Exec(ctx, "SET lock_timeout = '2s'"); err != nil {
-		return err
-	}
 	for _, idx := range integrityIndexes {
 		var unique string
 		if idx.unique {
@@ -100,6 +103,11 @@ func (store *Store) migrateIntegrity(ctx context.Context) error {
 		if !valid {
 			return fmt.Errorf("invalid index %s requires concurrent rebuild", idx.name)
 		}
+	}
+	// Concurrent index builds wait for existing writers and old snapshots.
+	// Only bound lock waits for the table alterations that follow.
+	if _, err = conn.Exec(ctx, "SET lock_timeout = '2s'"); err != nil {
+		return err
 	}
 	// Each ADD releases its DDL lock before validation scans historical data.
 	// Retry an interrupted upgrade without removing guards on newer writes.
@@ -117,6 +125,6 @@ func (store *Store) migrateIntegrity(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err = conn.Exec(ctx, `INSERT INTO layercache_schema_migrations(version) VALUES(2)`)
+	_, err = conn.Exec(ctx, `INSERT INTO layercache_schema_migrations(version) VALUES(2) ON CONFLICT (version) DO NOTHING`)
 	return err
 }

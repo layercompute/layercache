@@ -81,9 +81,74 @@ func TestUpgradeCloudRelationshipsAgainstPostgres(t *testing.T) {
 		}
 	}
 	run(`UPDATE layercache_uploads_v1 SET state='staged',digest=repeat('a',64),size_bytes=5`)
+	// Dropping the entry column loses a direct upload's identity. Neither
+	// the v2 marker nor an installed but unvalidated CHECK can clear it.
+	run(`UPDATE layercache_uploads_v1 SET principal='alice',entry_resource='item'`)
+	run(`ALTER TABLE layercache_uploads_v1 DROP COLUMN entry_resource`)
+	for range 2 {
+		if err := store.migrate(ctx); err == nil {
+			t.Fatal("repair accepted an upload missing its entry")
+		}
+	}
+	run(`UPDATE layercache_uploads_v1 SET entry_resource='item'`)
+	if err := store.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
 	run(`DELETE FROM layercache_actions_reservations_v1 WHERE reservation_id=7`)
 	var count int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM layercache_actions_chunks_v1").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphaned chunk", err)
+	}
+}
+
+func TestConcurrentIndexWaitsForPublication(t *testing.T) {
+	store := newDirectFixture(t, 1<<20).store
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := store.database.ExecContext(ctx, `DELETE FROM layercache_schema_migrations WHERE version=2;
+		DROP INDEX layercache_entry_artifact_v2`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	var pid int
+	if err := writer.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.ExecContext(ctx, "LOCK TABLE layercache_entries_v1 IN ROW EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.migrateIntegrity(ctx) }()
+	// Hold the publication open beyond the DDL timeout once PostgreSQL is
+	// actually waiting on it. The index must remain valid after it commits.
+	for {
+		var waiting bool
+		if err := store.database.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM pg_stat_progress_create_index
+			WHERE relid='layercache_entries_v1'::regclass AND current_locker_pid=$1)`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("index build ended before waiting for writer: %v", err)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("index build ended with publication in flight: %v", err)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

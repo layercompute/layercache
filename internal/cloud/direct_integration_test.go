@@ -557,15 +557,29 @@ func TestDirectActionsReadRecordsAccessOnlyOnCompletion(t *testing.T) {
 
 func TestAddedColumnsAreAddedOnlyWhenMissing(t *testing.T) {
 	fixture := newDirectFixture(t, 1<<20)
-	if _, err := fixture.store.database.Exec(`ALTER TABLE layercache_uploads_v1 DROP COLUMN entry_resource`); err != nil {
+	for _, q := range []string{
+		"ALTER TABLE layercache_uploads_v1 DROP COLUMN entry_resource",
+		"ALTER TABLE layercache_blob_read_leases_v1 DROP COLUMN principal",
+	} {
+		if _, err := fixture.store.database.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fixture.store.migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.store.addMissingColumns(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	var present bool
-	if err := fixture.store.database.QueryRow(`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'layercache_uploads_v1' AND column_name = 'entry_resource')`).Scan(&present); err != nil || !present {
-		t.Fatalf("missing column was not added: %v %v", present, err)
+	for _, check := range []struct{ table, column, constraint string }{
+		{"layercache_uploads_v1", "entry_resource", "upload_identity_v2"},
+		{"layercache_blob_read_leases_v1", "principal", "read_identity_v2"},
+	} {
+		var restored bool
+		err := fixture.store.database.QueryRow(`SELECT EXISTS (
+			SELECT FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
+			WHERE c.conrelid=to_regclass($1) AND a.attname=$2 AND c.conname=$3 AND c.convalidated
+		)`, check.table, check.column, check.constraint).Scan(&restored)
+		if err != nil || !restored {
+			t.Errorf("missing validated %s on restored %s: %v", check.constraint, check.column, err)
+		}
 	}
 	// With every column present, a boot takes no table lock: it succeeds while
 	// another session holds an exclusive lock on the table.
@@ -579,7 +593,7 @@ func TestAddedColumnsAreAddedOnlyWhenMissing(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := fixture.store.addMissingColumns(ctx); err != nil {
+	if err := fixture.store.migrate(ctx); err != nil {
 		t.Fatalf("a boot with every column present waited on the table lock: %v", err)
 	}
 }

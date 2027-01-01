@@ -37,8 +37,12 @@ An audit record and a queued Team publication may outlive local eviction.
 3. Start one portal and cloud replica first. Portal version 1 updates the
    small connection and invitation tables in one transaction. Cloud version 1
    records the previous bootstrap schema. Version 2 builds indexes concurrently,
-   adds constraints with short lock waits, then validates existing rows in
-   separate transactions. Wait for both markers before replacing other replicas.
+   allowing writers and older snapshots to finish before applying a two-second
+   lock timeout to table alterations. It validates existing rows in separate
+   transactions. Wait for both markers and successful startup before replacing
+   other replicas. If startup restores missing transfer columns, it also
+   reinstalls and validates their checks even when version 2 is recorded.
+   Recover lost transfer identities from trusted records before retrying.
    Older binaries still use the same named columns.
 4. Verify the migration markers and exercise a grant, a write, a read and
    release of a pin in a test project. The SQLite files owned by the artifact,
