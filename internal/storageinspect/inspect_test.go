@@ -257,3 +257,24 @@ func TestInspectionToleratesConcurrentEntryRemoval(t *testing.T) {
 		t.Fatalf("concurrent removal = %+v, %v", report, err)
 	}
 }
+
+func TestInspectionNativeStores(t *testing.T) {
+	root := filepath.Join(directory(t), "native-stores")
+	names := []string{"pnpm", "npm", "yarn", "pip", "uv", "go-build", "cocoapods"}
+	for _, name := range names {
+		write(t, filepath.Join(root, name, "build", "node_modules", "entry"), name)
+	}
+	report, err := storageinspect.Inspect(context.Background(), []string{root})
+	if err != nil || report.Incomplete {
+		t.Fatalf("Inspect = %+v, %v", report, err)
+	}
+	files := map[string]uint64{}
+	for _, category := range report.Categories {
+		files[category.Name] = category.Counts.Files
+	}
+	for _, name := range names {
+		if files["native-"+name] != 1 {
+			t.Fatalf("missing %s store in %v", name, files)
+		}
+	}
+}

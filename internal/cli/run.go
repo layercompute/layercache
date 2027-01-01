@@ -55,6 +55,7 @@ Usage:
   layercache integration turbo [--apply] [options]
   layercache integration buildkit [--apply] [options]
   layercache integration local-ci [--apply] [options]
+  layercache integration mise [--config FILE] [--apply] [--json]
   layercache buildx plan|build [options]
   layercache public-build request|status|logs|cancel [options]
   layercache public-build worker run|lease|append-log|heartbeat|complete|fail [options]

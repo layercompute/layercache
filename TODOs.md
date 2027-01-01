@@ -22,6 +22,39 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [x] **Native dependency caches for mise and LayerFleet on shared Macs.**
+  LayerCache CLI owner, 2026-12-31. Local source
+  `f62982e9f59243f4d77852446a65a6671b3b3ed4` adds [mise setup](internal/cli/integration_mise.go)
+  and [storage attribution](internal/storageinspect/inspect.go).
+  [Lifecycle tests](internal/cli/integration_mise_test.go) and
+  [storage tests](internal/storageinspect/inspect_test.go) passed along with
+  `go test -count=1` and `go vet` for the CLI, storageinspect and nativestores.
+  Local arm64 build SHA-256 `c5029f3a115a36e8b133609f59840b80c80bb8ace5a3b6d339c01231b21aa11c`
+  installed on the M1 via mise 2026.12.22. A second apply reported no change.
+  Clean offline installs of is-number 7.0.0 passed with pnpm 10.34.5 and
+  10.34.10 on Node 24.13.0, pnpm 11.29.2 and 12.31.0 on Node 26.15.1,
+  npm 11.21.3 and Yarn 1.22.22. The worker PATH resolved the pnpm shim
+  and respected explicit job stores. With the optional Yarn 4 cache link,
+  Yarn 4.19.0 ran an immutable offline PnP install in a second workspace
+  using only the manifest and lockfile. uv restored idna 3.10 offline,
+  pip reused the wheel, Go 1.26.11 rebuilt identical output with no compile
+  invocation, and CocoaPods 1.17.0 restored a pod after source removal.
+  Inspection returned all seven categories with zero issues. Separately,
+  the worker's pinned beta.13 Xcode adapter replayed 64/64 action lookups
+  and 70/70 object reads for a same-path SwiftUI release fixture on Xcode
+  27.3 with fresh DerivedData and native CAS. These results cover local
+  reuse only. Native retention stays client-managed. No hosted deployment.
+
+  January 1, [#187](https://github.com/layercompute/layercache/pull/187).
+  The M1 daemon PATH restored is-number 7.0.0 offline via pnpm 10.34.10
+  and `mise exec -- npm`. The pinned npm alone uses its own default.
+  In a separate reproduction of the native Actions environment with
+  Node 24.11.1, two clean homes and workspaces shared only the repository
+  stores. Offline npm ci restored pnpm 10.34.5, then a frozen offline
+  pnpm install produced the same package digest. All seven native stores
+  reported zero inspection issues. A scheduled Actions replay after the
+  signed worker rollout remains a separate LayerFleet qualification.
+
 - [ ] **Start the Xcode adapter promptly on a warm SSD.** December 31,
   LayerCache Local Cache owner. LayerFleet hit the five-second startup
   deadline on 24 of 87 simulator builds on one Mac. Measure reopening a

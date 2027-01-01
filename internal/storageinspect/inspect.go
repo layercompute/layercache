@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/layercache/layercache/internal/nativestores"
 )
 
 const maximumIssues = 32
@@ -129,7 +131,11 @@ func inspectRoots(ctx context.Context, roots []string, mounts map[string]bool) (
 	seenPaths := make(map[string]bool)
 	categories := make(map[string]*Counts)
 	finish := func(err error) (Report, error) {
-		for _, name := range []string{"dependencies", "emulator", "build-output", "unclassified"} {
+		names := []string{"dependencies", "emulator", "build-output"}
+		for _, store := range nativestores.Stores {
+			names = append(names, "native-"+store.Name)
+		}
+		for _, name := range append(names, "unclassified") {
 			if counts := categories[name]; counts != nil {
 				report.Categories = append(report.Categories, Category{Name: name, Counts: *counts})
 			}
@@ -316,6 +322,16 @@ func category(root, path string, info fs.FileInfo) string {
 	}
 	path = filepath.Join(filepath.Base(root), relative)
 	parts := strings.Split(filepath.ToSlash(path), "/")
+	// Classify a store before inspecting paths inside a cached package.
+	for i, part := range parts {
+		if part == nativestores.Directory && i+1 < len(parts) {
+			for _, store := range nativestores.Stores {
+				if parts[i+1] == store.Name {
+					return "native-" + store.Name
+				}
+			}
+		}
+	}
 	for _, part := range parts {
 		if part == "node_modules" {
 			return "dependencies"

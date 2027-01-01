@@ -3,6 +3,7 @@ module github.com/layercache/layercache
 go 1.26.11
 
 require (
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/klauspost/compress v1.20.2
 	github.com/minio/minio-go/v7 v7.0.95

@@ -63,13 +63,15 @@ type integrationCleanupResult struct {
 
 func runIntegration(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("an integration name is required: turbo, buildkit, or local-ci")
+		return errors.New("an integration name is required: turbo, buildkit, local-ci, or mise")
 	}
 	switch args[0] {
 	case "turbo":
 		return runTurboIntegration(ctx, args[1:], stdout, stderr)
 	case "buildkit":
 		return runBuildkitIntegration(ctx, args[1:], stdout, stderr)
+	case "mise":
+		return runMiseIntegration(ctx, args[1:], stdout, stderr)
 	case "actions", "local-ci":
 		return runLocalCIIntegration(ctx, args[1:], stdout, stderr)
 	default:
@@ -482,12 +484,16 @@ func cleanupOwnedIntegrations(ctx context.Context, cfg config.Config, preserveCa
 		}
 		result.record("turbo", outcome)
 	}
-	if record, exists := state.Records["local-ci"]; exists {
+	for _, name := range []string{"local-ci", "mise"} {
+		record, exists := state.Records[name]
+		if !exists {
+			continue
+		}
 		outcome, cleanupErr := restoreOwnedIntegrationFile(record)
 		if cleanupErr != nil {
-			return result, fmt.Errorf("clean up Local CI integration: %w", cleanupErr)
+			return result, fmt.Errorf("clean up %s integration: %w", name, cleanupErr)
 		}
-		result.record("local-ci", outcome)
+		result.record(name, outcome)
 	}
 	if record, exists := state.Records["buildkit"]; exists {
 		outcome, cleanupErr := removeOwnedBuildkitBuilder(ctx, "docker", record, preserveCache)
@@ -504,9 +510,20 @@ func cleanupOwnedIntegrations(ctx context.Context, cfg config.Config, preserveCa
 	return result, nil
 }
 
+// Integration targets are recorded under canonical directories. A later
+// symlink at any level is a user change, even if the file digest still matches.
+func integrationParentRedirected(path string) bool {
+	parent := filepath.Dir(path)
+	resolved, err := resolveThroughExistingAncestor(parent)
+	return err != nil || resolved != parent
+}
+
 func restoreOwnedIntegrationFile(record integrationRecord) (string, error) {
 	if record.Path == "" || record.Digest == "" || !record.OwnershipCaptured {
 		return "left-unproven", nil
+	}
+	if integrationParentRedirected(record.Path) {
+		return "left-redirected", nil
 	}
 	current, err := snapshotRegularFile(record.Path, 1<<20)
 	if err != nil {
