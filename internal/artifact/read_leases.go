@@ -12,7 +12,9 @@ import (
 // They expire without a consumer callback and never extend from ordinary reads.
 const MaximumReadLeaseDuration = 2 * time.Minute
 
-const maximumReadLeaseOwners = 4096
+// Large Xcode builds can query over 4,600 action results in one fetch
+// window. Bound the total memberships independently of the owner count.
+const maximumReadLeaseOwners = 8192
 const maximumReadLeaseEntries = 262144
 const maximumReadLeaseGraphEntries = 100000
 
