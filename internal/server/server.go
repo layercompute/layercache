@@ -297,14 +297,20 @@ func newWithProjectAuthority(ctx context.Context, cfg config.Config, authority P
 	}
 	if cfg.Role != "public" {
 		if server.cloudStore != nil {
-			server.cloudActions, err = cloud.NewActionsStorage(server.cloudStore, server.stageVerifiedArtifactRead)
-			server.actionsStorage = server.cloudActions
+			storage, err := cloud.NewActionsStorage(server.cloudStore, server.stageVerifiedArtifactRead)
+			if err != nil {
+				_ = server.Close()
+				return nil, err
+			}
+			server.cloudActions = storage
+			server.actionsStorage = storage
 		} else {
-			server.actionsStorage, err = actionscache.OpenPersistentStorage(ctx, cfg.DataDir, localStore)
-		}
-		if err != nil {
-			server.Close()
-			return nil, err
+			storage, err := actionscache.OpenPersistentStorage(ctx, cfg.DataDir, localStore)
+			if err != nil {
+				_ = server.Close()
+				return nil, err
+			}
+			server.actionsStorage = storage
 		}
 		var actionsIndex actionscache.StorageIndex
 		actionsIndex, server.actionsPublic, server.actionsTeam, err = configureActionsIndex(cfg, server.actionsStorage, localStore, server.public)
