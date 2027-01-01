@@ -22,6 +22,18 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [x] **Keep cache ownership and artifact identity intact across upgrades.**
+  January 1, 2027, LayerCache storage and portal owners. Source
+  `2d4ce35b06d62b7361e43432115d0207d52b478e` adds [versioned migrations](docs/data-model.md).
+  The [artifact](internal/artifact/schema_test.go), [Actions](internal/actionscache/schema_test.go)
+  and [portal](internal/portal/store_test.go) suites passed on SQLite.
+  The [cloud upgrade](internal/cloud/integrity_test.go), cloud suite and portal
+  store tests passed against isolated PostgreSQL 16.14 on the unchanged
+  cloud and portal code from `0e069b8`. Sixteen simultaneous
+  migrators passed three consecutive runs. The tests cover repeat opens,
+  inconsistent legacy rows and direct writes across project boundaries.
+  Source qualification only. No live database was inspected or migrated.
+
 - [ ] **Keep quota checks fast while filling a compiler cache.** January 1,
   2027, LayerCache Local Cache owner. The [Relay Pro build](https://github.com/relayphone/relay/actions/runs/53174923105)
   logged CAS timeouts during a cold fill. The [beta.19 writer](https://github.com/layercompute/layercache/blob/49286de6f57ebe5363b774a1fee0c41640a99df0/internal/artifact/store.go#L306-L412)
