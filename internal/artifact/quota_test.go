@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/layercache/layercache/internal/retention"
+	"github.com/layercache/layercache/internal/sqlitemigrate"
 )
 
 // Keep the original aggregate queries independent of the trigger expressions.
@@ -164,13 +165,17 @@ func TestQuotaTracksOnlyChargedChanges(t *testing.T) {
 		"UPDATE cache_entries SET last_accessed_at = 0",
 		"UPDATE artifacts SET last_accessed_at = 0",
 		"UPDATE cache_entries SET native_key = 'bigger', metadata_json = x'7b7d'",
-		"UPDATE artifacts SET size = 5",
 	} {
 		if _, err := store.db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
 		checkQuotaAgainstScans(t, store.db)
 	}
+	// A size change would invalidate every alias for this digest.
+	if _, err := store.db.ExecContext(ctx, "UPDATE artifacts SET size = 5"); err == nil {
+		t.Fatal("changed the size of an immutable artifact")
+	}
+	checkQuotaAgainstScans(t, store.db)
 }
 
 func TestQuotaReopenDoesNotCompeteWithWriter(t *testing.T) {
@@ -189,6 +194,9 @@ func TestQuotaReopenDoesNotCompeteWithWriter(t *testing.T) {
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, "UPDATE artifacts SET last_accessed_at = 0"); err != nil {
 		t.Fatal(err)
+	}
+	if err := sqlitemigrate.Apply(ctx, reader.db, artifactIdentityV1); err != nil {
+		t.Fatalf("checking the current schema required a writer lock: %v", err)
 	}
 	if err := initializeUsage(ctx, reader.db); err != nil {
 		t.Fatalf("opening an initialized store required a writer lock: %v", err)

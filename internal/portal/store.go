@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -89,7 +90,10 @@ func OpenStore(ctx context.Context, postgresURL, filename string) (*Store, error
 		if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
 			return nil, err
 		}
-		driver, source = "sqlite", filename
+		// Foreign keys and the busy handler are connection-local, including
+		// replacement connections after an interrupted request.
+		file := url.URL{Scheme: "file", Path: filename, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
+		driver, source = "sqlite", file.String()
 	}
 	db, err := sql.Open(driver, source)
 	if err != nil {
@@ -156,6 +160,10 @@ func OpenStore(ctx context.Context, postgresURL, filename string) (*Store, error
 	}
 	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS lc_portal_personal_owner ON lc_portal_teams(created_by) WHERE kind='personal'`); err != nil {
 		return fail()
+	}
+	if err := migratePortal(ctx, db, driver == "sqlite"); err != nil {
+		db.Close()
+		return nil, errors.New("validate portal project connections and invitations")
 	}
 	return store, nil
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/layercache/layercache/internal/retention"
+	"github.com/layercache/layercache/internal/sqlitemigrate"
 	_ "modernc.org/sqlite"
 )
 
@@ -216,6 +217,10 @@ func openStore(ctx context.Context, files *os.Root, metadataDir string, maxBytes
 			db.Close()
 			return nil, fmt.Errorf("initialize Local Cache metadata: %w", err)
 		}
+	}
+	if err := sqlitemigrate.Apply(ctx, db, artifactIdentityV1); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if err := initializeUsage(ctx, db); err != nil {
 		db.Close()
