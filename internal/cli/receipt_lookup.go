@@ -99,7 +99,9 @@ func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.D
 			completed, err = item.verifier.Verify(item.data, at, maxAge)
 		}
 		switch {
-		case errors.Is(err, remote.ErrMiss):
+		// Preserve the strict batch exit code for exhausted 404s. A single
+		// lookup under a task lease must distinguish failed reads from misses.
+		case errors.Is(err, remote.ErrMiss) || (!observe && len(items) > 1 && err == errDegradedReceipt):
 			missing = true
 			row.Status = "miss"
 		case err != nil:

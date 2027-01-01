@@ -445,8 +445,10 @@ records the proposal; implementation and actual-device savings remain open.
   lookup still requires every key. Some reads exceeded one second.
   [#190](https://github.com/layercompute/layercache/pull/190) also
   reproduced a degraded gateway 404 appearing as an ordinary miss.
-  The [regression test](internal/cli/receipt_lookup_test.go) now checks
-  that only observation mode reports this failed read as unavailable.
+  The [regression tests](internal/cli/receipt_lookup_test.go) cover
+  observation and the single-key check under a task lease. Neither
+  reports a degraded read as confirmed absence. Strict lookup can
+  still verify an older receipt, and batch exit codes are unchanged.
   A live expired receipt and four misses produced no strict verdict.
 
   The [Team smoke test](https://github.com/layercompute/layercache/commit/33aaf2bddc4e3936abd480aeaea8d05ecbfa49cc)

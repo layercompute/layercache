@@ -329,3 +329,46 @@ func TestReceiptLookupObserveDegradedMiss(t *testing.T) {
 		t.Fatalf("observation: %v, stdout=%s, reads=%d", err, out.String(), reads.Load())
 	}
 }
+
+func TestReceiptLookupSingleDegradedSlots(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	f := signedReceipt(t, receiptTask("leased"), now, now.Add(time.Minute))
+	for _, tc := range []struct {
+		name         string
+		degradedRead int32
+		olderHit     bool
+		wantError    string
+	}{
+		{"plain absence", 0, false, "remote cache miss"},
+		{"degraded newest", 1, false, "degraded receipt lookup"},
+		{"degraded oldest", 2, false, "degraded receipt lookup"},
+		{"verified fallback", 1, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+				n := reads.Add(1)
+				if n == 2 && tc.olderHit {
+					w.Write(f.data)
+					return
+				}
+				if n == tc.degradedRead {
+					w.Header().Set("X-LayerCache-Degraded", "")
+				}
+				w.WriteHeader(http.StatusNotFound)
+			})
+			var out bytes.Buffer
+			err := Run(t.Context(), receiptLookupArgs(f), &out, io.Discard)
+			if reads.Load() != 2 {
+				t.Fatalf("got %d slot reads", reads.Load())
+			}
+			if tc.olderHit {
+				if err != nil || out.String() != fmt.Sprintf(`{"key":%q,"verified":true}`, f.key)+"\n" {
+					t.Fatalf("fallback: %v, stdout=%s", err, out.String())
+				}
+			} else if err == nil || err.Error() != tc.wantError || ExitCode(err) != 1 || out.Len() != 0 {
+				t.Fatalf("got %v, stdout=%s", err, out.String())
+			}
+		})
+	}
+}

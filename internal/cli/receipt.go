@@ -135,14 +135,21 @@ func receiptSlot(key string, now time.Time) string {
 	return fmt.Sprintf("lc-receipt-v1-%s-%d", key, now.Unix()/int64(receiptInterval/time.Second))
 }
 
+var errDegradedReceipt = errors.New("degraded receipt lookup")
+
 func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, now time.Time, age time.Duration, observe bool) ([]byte, error) {
 	oldest := now.Add(-age).Truncate(receiptInterval)
+	absent := remote.ErrMiss
 	for slot := now.Truncate(receiptInterval); !slot.Before(oldest); slot = slot.Add(-receiptInterval) {
 		result, err := client.Get(ctx, receiptSlot(key, slot))
 		if errors.Is(err, remote.ErrMiss) {
-			// Only plain misses can establish absence for a coordinator.
-			if observe && result.DegradedMiss {
-				return nil, errors.New("degraded receipt lookup")
+			if result.DegradedMiss {
+				if observe {
+					return nil, errDegradedReceipt
+				}
+				// Strict lookup may still verify an older receipt. A later
+				// plain 404 cannot establish that the task was absent.
+				absent = errDegradedReceipt
 			}
 			continue
 		}
@@ -152,5 +159,5 @@ func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, n
 		defer result.Body.Close()
 		return io.ReadAll(io.LimitReader(result.Body, attest.MaxBytes+1))
 	}
-	return nil, remote.ErrMiss
+	return nil, absent
 }
