@@ -26,6 +26,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		var expects, trusts stringList
 		flags.Var(&expects, "expect", fmt.Sprintf("trusted planner task JSON (repeat with --trust for up to %d tasks)", maxReceiptLookups))
 		flags.Var(&trusts, "trust", "independently pinned managed executor JSON for the corresponding --expect")
+		observe := flags.Bool("observe", false, "report per-task status and verified age instead of a reuse verdict")
 		maxAge := flags.Duration("max-age", defaultReceiptAge, "maximum time since task completion")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -33,7 +34,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		if flags.NArg() != 0 {
 			return errors.New("receipt lookup takes no positional arguments")
 		}
-		return lookupReceipts(ctx, expects, trusts, *maxAge, stdout, time.Now)
+		return lookupReceipts(ctx, expects, trusts, *maxAge, *observe, stdout, time.Now)
 	}
 	expect := flags.String("expect", "", "trusted planner task JSON")
 	var envelope, trust string
@@ -134,11 +135,22 @@ func receiptSlot(key string, now time.Time) string {
 	return fmt.Sprintf("lc-receipt-v1-%s-%d", key, now.Unix()/int64(receiptInterval/time.Second))
 }
 
-func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, now time.Time, age time.Duration) ([]byte, error) {
+var errDegradedReceipt = errors.New("degraded receipt lookup")
+
+func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, now time.Time, age time.Duration, observe bool) ([]byte, error) {
 	oldest := now.Add(-age).Truncate(receiptInterval)
+	absent := remote.ErrMiss
 	for slot := now.Truncate(receiptInterval); !slot.Before(oldest); slot = slot.Add(-receiptInterval) {
 		result, err := client.Get(ctx, receiptSlot(key, slot))
 		if errors.Is(err, remote.ErrMiss) {
+			if result.DegradedMiss {
+				if observe {
+					return nil, errDegradedReceipt
+				}
+				// Strict lookup may still verify an older receipt. A later
+				// plain 404 cannot establish that the task was absent.
+				absent = errDegradedReceipt
+			}
 			continue
 		}
 		if err != nil {
@@ -147,5 +159,5 @@ func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, n
 		defer result.Body.Close()
 		return io.ReadAll(io.LimitReader(result.Body, attest.MaxBytes+1))
 	}
-	return nil, remote.ErrMiss
+	return nil, absent
 }

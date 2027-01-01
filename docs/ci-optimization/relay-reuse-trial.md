@@ -134,3 +134,44 @@ receipts were absent and when the plan required native evidence.
 To stop new observations, clear `PHONE_CI_MOBILE_OBSERVE_ABI` and
 `PHONE_CI_MOBILE_PIN` in Relay. Let existing jobs finish before retiring
 the coordinator.
+
+## Signed readback on January 1
+
+The coordinator executed all five groups again on the trial tree above.
+Each matched its approved inventory, published to Team and passed a
+separate authenticated CLI read. Each changed-input and expiry control
+failed verification. Two overlapping requests for Shared produced one
+execution. The waiter verified the same key through Team.
+
+| Group | Execution and publication (s) | Independent lookup (ms) |
+| --- | ---: | ---: |
+| Native WhatsApp | 1,586 | 720 |
+| Native | 845 | 754 |
+| Native navigation | 861 | 984 |
+| Shared | 691 | 831 |
+| Web WhatsApp | 791 | 1,131 |
+
+The first and last publications were 2,317 seconds apart. The web group
+alone waited 1,370 seconds for capacity. At 07:30 UTC the live observer
+found one fresh receipt and four misses. Strict batch lookup exited 3
+with empty output. Offline replay of the actual envelopes kept shards
+0, 1 and 2. Individual successes cannot establish a full-shard hit.
+[Relay main](https://github.com/relayphone/relay/commit/11ee6aea6270e67d327eef07b88b0e625cc20d7b)
+had since changed the workflow runner and Turbo configuration. All five
+keys changed. Review the new baseline and compare fresh inventories
+before updating the pin.
+
+The [operator CLI](receipt-lookup.md#observe-individual-tasks) reported
+the same four misses and one verified result on five live reads. A
+single-task read also verified. A mismatched task pin produced no report.
+
+For a separate all-hit test, the coordinator ran five distinct
+[managed client cases](https://github.com/relayphone/relay/blob/658dd9e2e2b62aa78a75c17b3fa1cc32c1d0c0f7/scripts/ci/managed-client.test.mjs)
+in the sandbox. Each had a QA task identity and a test-only signer.
+The [CLI candidate](https://github.com/layercompute/layercache/commit/3d3056ad3ae4e5b6f5967f65203ead3fa9101ccf)
+read all five keys in one call with fresh authorization. Five observations
+took 963, 863, 1,258, 791 and 720 ms. Five alternating strict lookups
+took 868, 988, 953, 970 and 1,005 ms. A changed input and an incorrect
+public key in the same request produced one miss, one unavailable result
+and three verified rows. This tests live transport and verification only.
+The subsecond target was missed on some requests. No CI jobs were skipped.

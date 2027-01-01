@@ -253,7 +253,7 @@ func turboResponse(response *http.Response, idle time.Duration) (TurboDownload, 
 	case http.StatusOK:
 	case http.StatusNotFound:
 		response.Body.Close()
-		return TurboDownload{}, ErrMiss
+		return TurboDownload{DegradedMiss: len(response.Header.Values("X-LayerCache-Degraded")) != 0}, ErrMiss
 	case http.StatusUnauthorized, http.StatusForbidden:
 		response.Body.Close()
 		return TurboDownload{}, ErrUnauthorized

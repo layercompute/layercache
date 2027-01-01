@@ -39,6 +39,8 @@ type TurboClient struct {
 }
 
 type TurboDownload struct {
+	// On ErrMiss, DegradedMiss means the gateway could not establish absence.
+	DegradedMiss   bool
 	Body           io.ReadCloser
 	ExpectedDigest string
 	Size           int64

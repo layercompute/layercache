@@ -38,5 +38,36 @@ an interrupted command. No subset is authorized. Required artifacts still
 need their own retained handoff.
 
 One pair keeps the original `{"key":"<hex>","verified":true}` output on
-success and exit 1 with no verdict on a miss or error. `receipt publish`
-and `receipt verify` still operate on one task.
+success and exit 1 with no verdict on a miss or error. When all slots
+return 404, a single-key lookup reports `remote cache miss` only if all
+responses were plain misses. If any included `X-LayerCache-Degraded`,
+it reports `degraded receipt lookup` instead. A coordinator holding a
+task lease must treat that diagnostic as unavailable. Both strict modes
+can still verify a receipt in an older slot. The batch exit codes above
+are unchanged. `receipt publish` and `receipt verify` operate on one task.
+
+## Observe individual tasks
+
+Add `--observe` to `receipt lookup` to see which tasks a coordinator
+would need to run. Supply the same one to eight expectation and trust
+pairs. The CLI uses the same scoped grant, concurrent reads and common
+verification time. Exit zero means the report is available. It grants no
+permission to skip work.
+
+```json
+{"observations":[{"key":"<first hex>","status":"verified","ageMs":0},{"key":"<second hex>","status":"miss"},{"key":"<third hex>","status":"unavailable"}]}
+```
+
+Check the entire ordered list against independently derived keys. Only
+`verified` rows include the age in whole milliseconds since signed
+completion. A `miss` requires a plain HTTP 404 for every eligible slot.
+A 404 with `X-LayerCache-Degraded` stops the search for that task and
+reports `unavailable`. Failed
+reads, timeouts, expired or untrusted candidates return `unavailable`
+for the affected tasks. Invalid input, client setup failure or caller
+cancellation fails the command without a report.
+
+Treat missing or unexpected output as unavailable. Never derive a future
+expiry from the age. The signed deadline may be earlier. Repeat strict
+verification of the full selection at the decision point, including after
+waiting for workers. Keep required checks and artifact handoffs intact.

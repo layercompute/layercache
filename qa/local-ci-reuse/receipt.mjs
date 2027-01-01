@@ -41,6 +41,7 @@ async function checkHostedLookup(expected, trust, envelope) {
   const auth = "/v1/auth/github/exchange";
   const observations = "/v1/executions/observations";
   let revoked = false;
+  let degraded = false;
   const server = createServer((request, response) => {
     requests.push(request.method + " " + request.url);
     request.resume();
@@ -53,7 +54,8 @@ async function checkHostedLookup(expected, trust, envelope) {
       }));
     } else if (request.url.startsWith("/v8/artifacts/lc-receipt-v1-") &&
                request.headers.authorization === "Bearer fixture-turbo") {
-      if (request.url.includes("-" + key + "-")) response.end(readFileSync(envelope));
+      if (degraded) response.writeHead(404, { "X-LayerCache-Degraded": "remote-read-failed" }).end();
+      else if (request.url.includes("-" + key + "-")) response.end(readFileSync(envelope));
       else response.writeHead(404).end();
     } else {
       response.writeHead(403).end();
@@ -95,8 +97,31 @@ async function checkHostedLookup(expected, trust, envelope) {
     assert.ok(requests.slice(1).every(req => req.startsWith("GET /v8/artifacts/lc-receipt-v1-")));
     assert.equal(new Set(requests.slice(1).map(req => req.slice(0, req.lastIndexOf("-")))).size, 5);
 
+    requests.length = 0;
+    const observed = JSON.parse((await lookup(cli, ["--observe", ...extra])).stdout);
+    assert.deepEqual(Object.keys(observed), ["observations"]);
+    assert.equal(observed.observations.length, 5);
+    const [hit, ...misses] = observed.observations;
+    assert.ok(Number.isInteger(hit.ageMs) && hit.ageMs >= 0);
+    assert.deepEqual(hit, { key, status: "verified", ageMs: hit.ageMs });
+    for (const [i, miss] of misses.entries()) {
+      const expectedKey = execFileSync(cli, ["receipt", "key", "--expect", extra[i * 4 + 1]], options);
+      assert.deepEqual(miss, { key: expectedKey.toString().trim(), status: "miss" });
+    }
+    assert.equal(requests.length, 10);
+    assert.equal(requests[0], "POST " + auth);
+
+    // The operator dispatches only on a confirmed single-task miss under its lease.
+    degraded = true;
+    requests.length = 0;
+    await assert.rejects(lookup(cli), error => error.code === 1 && error.stdout === "" &&
+      error.stderr.startsWith("degraded receipt lookup\n") && !error.stderr.includes("remote cache miss"));
+    assert.equal(requests.length, 3); // One exchange and both strict slot reads.
+    assert.equal(requests[0], "POST " + auth);
+    degraded = false;
+
     revoked = true;
-    for (const pairs of [[], extra]) {
+    for (const pairs of [[], extra, ["--observe", ...extra]]) {
       requests.length = 0;
       await assert.rejects(lookup(cli, pairs), error => error.code === 1 && error.stdout === "");
       assert.deepEqual(requests, ["POST " + auth]);

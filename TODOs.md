@@ -438,6 +438,19 @@ records the proposal; implementation and actual-device savings remain open.
   inputs run fresh. Publish repeatable setup and rollback instructions.
   Track independent check comparisons before enabling CI enforcement.
 
+  January 1, LayerCache CLI owner. The [operator observation](docs/ci-optimization/receipt-lookup.md#observe-individual-tasks)
+  reports per-task status and verified age in one authorized call.
+  [Live results](docs/ci-optimization/relay-reuse-trial.md#signed-readback-on-january-1)
+  covered mixed mobile reads and complete five-key QA reads. Strict
+  lookup still requires every key. Some reads exceeded one second.
+  [#190](https://github.com/layercompute/layercache/pull/190) also
+  reproduced a degraded gateway 404 appearing as an ordinary miss.
+  The [regression tests](internal/cli/receipt_lookup_test.go) cover
+  observation and the single-key check under a task lease. Neither
+  reports a degraded read as confirmed absence. Strict lookup can
+  still verify an older receipt, and batch exit codes are unchanged.
+  A live expired receipt and four misses produced no strict verdict.
+
   The [Team smoke test](https://github.com/layercompute/layercache/commit/33aaf2bddc4e3936abd480aeaea8d05ecbfa49cc)
   restored both Turbo tasks with identical bytes on a clean reader and
   ran both fresh on changed inputs. The [observation supervisor](https://github.com/layercompute/layercache/commit/8e4e2e3eb7802305d19422c607dc88adc9c31dd4)
@@ -454,7 +467,7 @@ records the proposal; implementation and actual-device savings remain open.
   The [batch lookup](https://github.com/layercompute/layercache/commit/3a5ec6f1b2254949b8f36b9b14407d9105c5bcd2)
   passed all 13 required checks. After installation on the advisory
   coordinator, five live all-miss batches took 542–665 ms including
-  authorization. Each batch covered all five groups. Time verified hits too.
+  authorization. Each batch covered all five groups.
 
   The [independent main job](https://github.com/relayphone/relay/actions/runs/53022603860/job/164182362858)
   ran 28 invocations fresh on the same mobile tree. All 113 file runs,
@@ -468,8 +481,11 @@ records the proposal; implementation and actual-device savings remain open.
   The [checked-in helper](https://github.com/relayphone/relay/commit/9b80070b0a28189fb109562a76d80fc49626579f)
   fixed the failure with the sandbox unchanged. All five groups matched
   the independent inventory. The [mobile observer](docs/ci-optimization/relay-reuse-trial.md#qualify-the-mobile-observer)
-  was enabled on January 1 at 06:21 UTC. Verify fresh signed reads and
-  the full selection before crediting any avoided work.
+  was enabled on January 1 at 06:21 UTC. All five fresh signed results
+  verified individually. The last arrived 38 minutes 37 seconds after
+  the first. Four had expired, so the planner retained all three shards.
+  Requalify current main and demonstrate a complete fresh selection
+  before crediting any avoided work.
 
   [PR-to-main comparison](docs/ci-optimization/check-attestations.md) through
   December 31 at 21:12 UTC found four agreements each for unit, tooling,
@@ -481,10 +497,12 @@ records the proposal; implementation and actual-device savings remain open.
   and collect ten current pairs per check before enabling that check.
 
   The [runner audit](https://github.com/layercompute/layercache/commit/e37757db342083503a7277dcfcd9f5e2c9c8a6c2)
-  now checks both audio runners before counting an agreement. A follow-up
-  from 21:12:39 through 22:12:19 UTC found two completed main runs without
-  signed decisions, seven cancellations and two pending runs. No new pair
-  qualified. The signer policy and required CI jobs remain unchanged.
+  now checks both audio runners before counting an agreement. From
+  December 31 at 21:12:39 through January 1 at 07:35:10 UTC it inspected
+  18 more main runs, with 83 cancellations and two pending. [One new pair](https://github.com/relayphone/relay/actions/runs/53080763828/job/164374564865)
+  brought unit, tooling, Fallow and desktop to five agreements each.
+  Audio still had zero. The PR used Agent37 and main used Celesto.
+  The signer policy and required CI jobs remain unchanged.
 
   December 30, LayerCache and Relay CI owners. Avoid redispatching a
   freshly completed mobile workflow task. Require an independently pinned
