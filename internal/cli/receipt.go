@@ -135,11 +135,15 @@ func receiptSlot(key string, now time.Time) string {
 	return fmt.Sprintf("lc-receipt-v1-%s-%d", key, now.Unix()/int64(receiptInterval/time.Second))
 }
 
-func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, now time.Time, age time.Duration) ([]byte, error) {
+func fetchReceipt(ctx context.Context, client *remote.TurboClient, key string, now time.Time, age time.Duration, observe bool) ([]byte, error) {
 	oldest := now.Add(-age).Truncate(receiptInterval)
 	for slot := now.Truncate(receiptInterval); !slot.Before(oldest); slot = slot.Add(-receiptInterval) {
 		result, err := client.Get(ctx, receiptSlot(key, slot))
 		if errors.Is(err, remote.ErrMiss) {
+			// Only plain misses can establish absence for a coordinator.
+			if observe && result.DegradedMiss {
+				return nil, errors.New("degraded receipt lookup")
+			}
 			continue
 		}
 		if err != nil {

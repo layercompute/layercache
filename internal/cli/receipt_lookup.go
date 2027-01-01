@@ -80,7 +80,7 @@ func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.D
 	var wg sync.WaitGroup
 	for i, key := range keys {
 		wg.Go(func() {
-			items[i].data, items[i].err = fetchReceipt(reads, client, key, start, maxAge)
+			items[i].data, items[i].err = fetchReceipt(reads, client, key, start, maxAge, observe)
 		})
 	}
 	wg.Wait()

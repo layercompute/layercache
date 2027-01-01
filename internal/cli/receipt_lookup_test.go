@@ -304,3 +304,28 @@ func TestReceiptLookupObserve(t *testing.T) {
 		t.Fatalf("duplicate task gave a report: %v %s", err, out.String())
 	}
 }
+
+func TestReceiptLookupObserveDegradedMiss(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	a := signedReceipt(t, receiptTask("degraded"), now, now.Add(time.Minute))
+	b := signedReceipt(t, receiptTask("absent"), now, now.Add(time.Minute))
+	var reads atomic.Int32
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, a.key) && reads.Add(1) == 1 {
+			w.Header().Set("X-LayerCache-Degraded", "remote-read-failed")
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	var out bytes.Buffer
+	args := receiptLookupArgs(a, b)
+	err := Run(t.Context(), args, &out, io.Discard)
+	if ExitCode(err) != 3 || out.Len() != 0 || reads.Load() != 2 {
+		t.Fatalf("strict lookup: %v, stdout=%s, reads=%d", err, out.String(), reads.Load())
+	}
+	reads.Store(0)
+	err = Run(t.Context(), append(args, "--observe"), &out, io.Discard)
+	want := fmt.Sprintf(`{"observations":[{"key":%q,"status":"unavailable"},{"key":%q,"status":"miss"}]}`, a.key, b.key)
+	if err != nil || out.String() != want+"\n" || reads.Load() != 1 {
+		t.Fatalf("observation: %v, stdout=%s, reads=%d", err, out.String(), reads.Load())
+	}
+}

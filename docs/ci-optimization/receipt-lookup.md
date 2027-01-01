@@ -55,7 +55,9 @@ permission to skip work.
 
 Check the entire ordered list against independently derived keys. Only
 `verified` rows include the age in whole milliseconds since signed
-completion. A `miss` requires HTTP 404 for every eligible slot. Failed
+completion. A `miss` requires a plain HTTP 404 for every eligible slot.
+A 404 with `X-LayerCache-Degraded` stops the search for that task and
+reports `unavailable`. Strict lookup retains its existing 404 handling. Failed
 reads, timeouts, expired or untrusted candidates return `unavailable`
 for the affected tasks. Invalid input, client setup failure or caller
 cancellation fails the command without a report.
