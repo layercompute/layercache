@@ -175,7 +175,7 @@ query renews the same immutable graph's window. Abandoned consumers become
 evictable after expiry, and an exclusively owned adapter restart clears interrupted
 read leases. Opening another store does not clear live leases or durable upload
 pins. Verification is bounded to 100,000 objects, the committed byte quota and a
-ten-second lookup budget. Across the store, at most 4,096 graph owners and 262,144
+ten-second lookup budget. Across the store, at most 8,192 graph owners and 262,144
 owner/object memberships are retained. A graph which cannot be admitted returns
 an action miss. These changes are newer than the published beta.3 artifact.
 

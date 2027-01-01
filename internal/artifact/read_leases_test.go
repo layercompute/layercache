@@ -104,6 +104,53 @@ func TestReadLeaseProtectsSharedDescendantsAndExpiresWithoutReadRenewal(t *testi
 	}
 }
 
+func TestReadLeaseAccommodatesLargeCompilerBursts(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir(), 16, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	store.readLeaseNow = func() time.Time { return now }
+	leaf := putRetentionEntry(t, store, "shared", "leaf", 0)
+	// Fill all but the last slot in bulk to avoid thousands of SQLite commits.
+	// Distinct action results can all reference the same stored object.
+	if _, err := store.db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (
+		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 8191
+	) INSERT INTO artifact_read_leases(namespace, owner, expires_at)
+	SELECT 'xcode', 'result-' || i, ? FROM n`, now.Add(MaximumReadLeaseDuration).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO artifact_read_lease_entries(namespace, owner, digest)
+		SELECT namespace, owner, ? FROM artifact_read_leases`, leaf.Digest); err != nil {
+		t.Fatal(err)
+	}
+	retain := func(owner string) error {
+		return store.RetainForRead(ctx, "xcode", owner, []Entry{leaf}, MaximumReadLeaseDuration)
+	}
+	if err := retain("last"); err != nil {
+		t.Fatalf("admit owner 8192: %v", err)
+	}
+	if err := retain("overflow"); !errors.Is(err, ErrQuota) {
+		t.Fatalf("admit owner 8193: got %v, want quota", err)
+	}
+	now = now.Add(time.Second)
+	if err := retain("last"); err != nil {
+		t.Fatalf("renew at capacity: %v", err)
+	}
+	now = now.Add(MaximumReadLeaseDuration - time.Second)
+	if err := store.Delete(ctx, leaf.Key); !errors.Is(err, ErrPinned) {
+		t.Fatalf("renewed graph lost protection: %v", err)
+	}
+	if err := retain("overflow"); err != nil {
+		t.Fatalf("admit after expiry: %v", err)
+	}
+	if usage, err := store.Usage(ctx); err != nil || usage != leaf.Size {
+		t.Fatalf("shared object usage = %d, %v", usage, err)
+	}
+}
+
 func TestReadLeaseBoundsOwnersAndMembershipAcrossNamespaces(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, t.TempDir(), 16, 0)

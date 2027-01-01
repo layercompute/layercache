@@ -22,6 +22,18 @@ records the proposal; implementation and actual-device savings remain open.
 
 ## P0: reliable compute and storage reuse
 
+- [ ] **Admit large bursts of Xcode action hits without evicting live graphs.**
+  January 1, 2027, LayerCache Local Cache owner. The [Relay M1 replay](https://github.com/relayphone/relay/actions/runs/53141858483)
+  on Xcode 27.3 (27C47), LayerFleet 0.1.425 and LayerCache beta.18 returned
+  4,342 of 4,608 app action lookups and all 1,043 test action lookups. The
+  app recorded 266 graph admission refusals for quota. The [boundary test](internal/artifact/read_leases_test.go)
+  failed at 8,192 owners on `9a514c4` and passed with the higher
+  [owner bound](internal/artifact/read_leases.go). Both artifact and Xcode
+  package suites, focused race checks and vet passed on Linux.
+  Validate the change with a signed worker replay
+  of the same source and toolchain. Require zero quota misses, unchanged
+  digest and expiry checks, all 137 tests and a comparison of job time.
+
 - [x] **Native dependency caches for mise and LayerFleet on shared Macs.**
   LayerCache CLI owner, 2026-12-31. Local source
   `f62982e9f59243f4d77852446a65a6671b3b3ed4` adds [mise setup](internal/cli/integration_mise.go)
