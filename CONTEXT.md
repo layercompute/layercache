@@ -70,6 +70,25 @@ _Avoid_: tenant
 A repository-backed boundary for cache artifacts and build activity within Personal Cache or Team Cache. The same repository can belong to distinct projects without sharing their artifacts.
 _Avoid_: Workspace, cache namespace
 
+**Repository connection**:
+A team's verified GitHub App installation for one cache project and repository identity. Reconnecting creates a new revision, even for the same installation.
+
+**Fleet pairing**:
+An operator-approved mapping from one LayerFleet project to one cache project, team and GitHub repository ID. A pairing alone does not grant a build access.
+
+**Artifact**:
+Immutable bytes identified by their digest. Several cache entries can refer to the same artifact.
+
+**Cache entry**:
+The association between a native cache key in its full project and compatibility context and an artifact.
+_Avoid_: Artifact when referring to the lookup key
+
+**Entry pin**:
+One owner's claim to keep an exact cache entry available. A read lease protects bytes temporarily while a consumer reads them.
+
+**Upload reservation**:
+A temporary claim on an Actions cache key while a writer uploads byte ranges. Committing the reservation publishes a cache entry.
+
 **Team Cache**:
 A private cache shared by engineers and CI within one team.
 _Avoid_: Project Cache, team store, team tier

@@ -374,15 +374,35 @@ func (store *Store) migrate(ctx context.Context) error {
 	if _, err := transaction.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaMigrationAdvisoryLock); err != nil {
 		return store.safeError("lock cloud metadata migration", err)
 	}
-	for _, statement := range schemaStatements {
-		if _, err := transaction.ExecContext(ctx, statement); err != nil {
-			return store.safeError("migrate cloud metadata", err)
+	if _, err := transaction.ExecContext(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+		return store.safeError("bound metadata lock wait", err)
+	}
+	if _, err := transaction.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS layercache_schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`); err != nil {
+		return store.safeError("initialize metadata migration history", err)
+	}
+	var initialized bool
+	if err := transaction.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM layercache_schema_migrations WHERE version=1)`).Scan(&initialized); err != nil {
+		return store.safeError("read metadata migration history", err)
+	}
+	if !initialized {
+		for _, statement := range schemaStatements {
+			if _, err := transaction.ExecContext(ctx, statement); err != nil {
+				return store.safeError("migrate cloud metadata", err)
+			}
+		}
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO layercache_schema_migrations(version) VALUES(1)`); err != nil {
+			return store.safeError("record metadata migration", err)
 		}
 	}
 	if err := transaction.Commit(); err != nil {
 		return store.safeError("commit cloud metadata migration", err)
 	}
-	return store.addMissingColumns(ctx)
+	if err := store.addMissingColumns(ctx); err != nil {
+		return err
+	}
+	return store.safeError("validate cloud metadata relationships", store.migrateIntegrity(ctx))
 }
 
 func metadataBudget(maxBytes int64) int64 {

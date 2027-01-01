@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/layercache/layercache/internal/artifact"
+	"github.com/layercache/layercache/internal/sqlitemigrate"
 	_ "modernc.org/sqlite"
 )
 
@@ -96,7 +98,12 @@ func OpenPersistentStorage(ctx context.Context, root string, artifacts *artifact
 	if err := os.MkdirAll(staging, 0o700); err != nil {
 		return nil, fmt.Errorf("create Actions cache staging directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "actions.db"))
+	path, err := filepath.Abs(filepath.Join(root, "actions.db"))
+	if err != nil {
+		return nil, err
+	}
+	file := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
+	db, err := sql.Open("sqlite", file.String())
 	if err != nil {
 		return nil, fmt.Errorf("open Actions cache metadata: %w", err)
 	}
@@ -179,6 +186,10 @@ func OpenPersistentStorage(ctx context.Context, root string, artifacts *artifact
 		return nil, err
 	}
 	if err := ensureActionsReservationColumn(ctx, db, "maximum_size", `ALTER TABLE actions_reservations ADD COLUMN maximum_size INTEGER`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := sqlitemigrate.Apply(ctx, db, actionsIdentityV1); err != nil {
 		db.Close()
 		return nil, err
 	}

@@ -626,3 +626,78 @@ func TestStoreConcurrentSessionLimit(t *testing.T) {
 		t.Fatalf("concurrent session count = %d, want 10: %v", count, err)
 	}
 }
+
+func TestStoreConnectionAndInvitationConstraints(t *testing.T) {
+	s := testStore(t)
+	team := mustTeam(t, s, "1")
+	other := mustTeam(t, s, "3")
+	project := mustProject(t, s, "1", team.ID, "org/repo")
+	if _, err := s.db.Exec(`INSERT INTO lc_portal_connections
+        (project_id,team_id,repository,repository_id,app_id,installation_id,account_id,revision,fleet_project,xcode,gradle)
+        VALUES($1,$2,'org/repo','123',1,2,3,'original','fleet',FALSE,FALSE)`, project.ID, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE lc_portal_connections SET team_id=$1", other.ID); err == nil {
+		t.Fatal("cross-team connection accepted")
+	}
+	for _, q := range []string{
+		"UPDATE lc_portal_connections SET repository_id='456'",
+		"UPDATE lc_portal_connections SET repository='org/new'",
+		"UPDATE lc_portal_connections SET installation_id=0",
+		"UPDATE lc_portal_projects SET repository_id='456'",
+		"UPDATE lc_portal_connections SET revision=''",
+		"INSERT INTO lc_portal_invites SELECT 'invalid',team_id,'2','owner',1 FROM lc_portal_projects",
+	} {
+		if _, err := s.db.Exec(q); err == nil {
+			t.Errorf("accepted %s", q)
+		}
+	}
+	c, err := s.connection(context.Background(), project.ID)
+	if err != nil || c.Revision != "original" || c.FleetProject != "fleet" {
+		t.Fatal("lost original connection", err)
+	}
+}
+
+func TestStoreUpgradesSQLiteConnectionWithoutReassigningIt(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+        CREATE TABLE lc_portal_teams(id TEXT PRIMARY KEY,name TEXT,created_by TEXT,revision INTEGER,kind TEXT);
+        INSERT INTO lc_portal_teams VALUES('owner','team','1',0,'team'),('other','other','2',0,'team');
+        CREATE TABLE lc_portal_projects(id TEXT PRIMARY KEY,team_id TEXT,name TEXT,repository TEXT,repository_id TEXT,default_ref TEXT,secret TEXT);
+        INSERT INTO lc_portal_projects VALUES('project','owner','app','org/app','123','main','fixture');
+        CREATE TABLE lc_portal_connections(project_id TEXT PRIMARY KEY,team_id TEXT,repository TEXT,repository_id TEXT,
+            app_id INTEGER,installation_id INTEGER,account_id INTEGER,revision TEXT,fleet_project TEXT,xcode BOOLEAN,gradle BOOLEAN);
+        INSERT INTO lc_portal_connections VALUES('project','other','org/app','123',1,2,3,'original','fleet',1,0);
+    `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store, err := OpenStore(ctx, "", path); err == nil {
+		store.Close()
+		t.Fatal("cross-team connection survived upgrade")
+	}
+	var team string
+	if err := db.QueryRow("SELECT team_id FROM lc_portal_connections").Scan(&team); err != nil || team != "other" {
+		t.Fatal("legacy connection changed", err)
+	}
+	if _, err := db.Exec("UPDATE lc_portal_connections SET team_id='owner'"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		store, err := OpenStore(ctx, "", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := store.connection(ctx, "project")
+		store.Close()
+		if err != nil || c.Team != "owner" || c.Revision != "original" || c.FleetProject != "fleet" || c.RepositoryID != "123" {
+			t.Fatal("connection changed", err)
+		}
+	}
+}
