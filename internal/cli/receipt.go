@@ -26,6 +26,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		var expects, trusts stringList
 		flags.Var(&expects, "expect", fmt.Sprintf("trusted planner task JSON (repeat with --trust for up to %d tasks)", maxReceiptLookups))
 		flags.Var(&trusts, "trust", "independently pinned managed executor JSON for the corresponding --expect")
+		observe := flags.Bool("observe", false, "report per-task status and verified age instead of a reuse verdict")
 		maxAge := flags.Duration("max-age", defaultReceiptAge, "maximum time since task completion")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -33,7 +34,7 @@ func runReceipt(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		if flags.NArg() != 0 {
 			return errors.New("receipt lookup takes no positional arguments")
 		}
-		return lookupReceipts(ctx, expects, trusts, *maxAge, stdout, time.Now)
+		return lookupReceipts(ctx, expects, trusts, *maxAge, *observe, stdout, time.Now)
 	}
 	expect := flags.String("expect", "", "trusted planner task JSON")
 	var envelope, trust string

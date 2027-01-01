@@ -438,6 +438,11 @@ records the proposal; implementation and actual-device savings remain open.
   inputs run fresh. Publish repeatable setup and rollback instructions.
   Track independent check comparisons before enabling CI enforcement.
 
+  January 1, LayerCache CLI owner. Give the Relay coordinator per-task
+  status and age in a single authorized observation. Preserve strict
+  lookup and require fresh execution on incomplete or invalid evidence.
+  Verify mixed outcomes and a complete live Team read before handoff.
+
   The [Team smoke test](https://github.com/layercompute/layercache/commit/33aaf2bddc4e3936abd480aeaea8d05ecbfa49cc)
   restored both Turbo tasks with identical bytes on a clean reader and
   ran both fresh on changed inputs. The [observation supervisor](https://github.com/layercompute/layercache/commit/8e4e2e3eb7802305d19422c607dc88adc9c31dd4)

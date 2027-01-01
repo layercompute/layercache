@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -171,10 +172,16 @@ func TestReceiptLookupFreshnessAfterAllReads(t *testing.T) {
 			return at
 		}
 		var out bytes.Buffer
-		err := lookupReceipts(t.Context(), []string{a.expected, b.expected}, []string{a.pin, b.pin}, time.Minute, &out, now)
+		err := lookupReceipts(t.Context(), []string{a.expected, b.expected}, []string{a.pin, b.pin}, time.Minute, false, &out, now)
 		if samples != 2 || (err == nil) != at.Before(expiry) || (out.Len() > 0) != (err == nil) || errors.Is(err, remote.ErrMiss) {
 			t.Errorf("at %v: %v, samples=%d stdout=%s", at, err, samples, out.String())
 		}
+	}
+	var out bytes.Buffer
+	err := lookupReceipts(t.Context(), []string{a.expected, b.expected}, []string{a.pin, b.pin}, time.Minute, true, &out, func() time.Time { return expiry })
+	want := fmt.Sprintf(`{"observations":[{"key":%q,"status":"unavailable"},{"key":%q,"status":"verified","ageMs":1000}]}`, a.key, b.key)
+	if err != nil || out.String() != want+"\n" {
+		t.Fatalf("at expiry: %v, stdout=%s", err, out.String())
 	}
 }
 
@@ -238,5 +245,62 @@ func TestReceiptLookupCanceledBatch(t *testing.T) {
 	err := Run(ctx, receiptLookupArgs(a, b), &out, io.Discard)
 	if !errors.Is(err, context.Canceled) || ExitCode(err) != 1 || out.Len() != 0 {
 		t.Fatalf("got %v, stdout=%s", err, out.String())
+	}
+	err = Run(ctx, append(receiptLookupArgs(a, b), "--observe"), &out, io.Discard)
+	if !errors.Is(err, context.Canceled) || out.Len() != 0 {
+		t.Fatalf("canceled observation: %v, stdout=%s", err, out.String())
+	}
+}
+
+func TestReceiptLookupObserve(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	a := signedReceipt(t, receiptTask("a"), now, now.Add(time.Minute))
+	b := signedReceipt(t, receiptTask("b"), now, now.Add(time.Minute))
+	c := signedReceipt(t, receiptTask("c"), now, now.Add(time.Minute))
+	d := signedReceipt(t, receiptTask("d"), now, now.Add(time.Minute))
+	serveReceiptLookups(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, a.key):
+			w.Write(a.data)
+		case strings.Contains(r.URL.Path, b.key):
+			w.WriteHeader(404)
+		case strings.Contains(r.URL.Path, c.key):
+			w.WriteHeader(503)
+		default:
+			w.Write(a.data) // valid signature for a different task
+		}
+	})
+	var out bytes.Buffer
+	args := append(receiptLookupArgs(b, c, a, d), "--observe")
+	if err := Run(t.Context(), args, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Observations []struct {
+			Key    string `json:"key"`
+			Status string `json:"status"`
+			Age    *int64 `json:"ageMs"`
+		} `json:"observations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&report); err != nil || len(report.Observations) != 4 {
+		t.Fatalf("unexpected report: %v %s", err, out.String())
+	}
+	for i, want := range []string{"miss", "unavailable", "verified", "unavailable"} {
+		row := report.Observations[i]
+		if row.Status != want || row.Key != []string{b.key, c.key, a.key, d.key}[i] ||
+			(row.Age != nil) != (want == "verified") || (row.Age != nil && (*row.Age < 0 || *row.Age >= 60000)) {
+			t.Errorf("unexpected row %d: %s", i, out.String())
+		}
+	}
+	out.Reset()
+	if err := Run(t.Context(), append(receiptLookupArgs(b), "--observe"), &out, io.Discard); err != nil ||
+		out.String() != fmt.Sprintf("{\"observations\":[{\"key\":%q,\"status\":\"miss\"}]}\n", b.key) {
+		t.Fatalf("single miss: %v %s", err, out.String())
+	}
+	out.Reset()
+	if err := Run(t.Context(), append(receiptLookupArgs(a, a), "--observe"), &out, io.Discard); err == nil || out.Len() != 0 {
+		t.Fatalf("duplicate task gave a report: %v %s", err, out.String())
 	}
 }

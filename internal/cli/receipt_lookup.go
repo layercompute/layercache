@@ -22,7 +22,13 @@ func (receiptBatchMiss) Error() string { return remote.ErrMiss.Error() }
 func (receiptBatchMiss) Unwrap() error { return remote.ErrMiss }
 func (receiptBatchMiss) ExitCode() int { return 3 }
 
-func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.Duration, stdout io.Writer, now func() time.Time) error {
+type receiptObservation struct {
+	Key    string `json:"key"`
+	Status string `json:"status"`
+	AgeMS  *int64 `json:"ageMs,omitempty"`
+}
+
+func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.Duration, observe bool, stdout io.Writer, now func() time.Time) error {
 	if len(expects) == 0 || len(expects) > maxReceiptLookups || len(trusts) != len(expects) {
 		return fmt.Errorf("expected 1 to %d matching --expect FILE and --trust FILE pairs", maxReceiptLookups)
 	}
@@ -68,13 +74,13 @@ func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.D
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, receiptTimeout)
+	reads, cancel := context.WithTimeout(ctx, receiptTimeout)
 	defer cancel()
 	start := now()
 	var wg sync.WaitGroup
 	for i, key := range keys {
 		wg.Go(func() {
-			items[i].data, items[i].err = fetchReceipt(ctx, client, key, start, maxAge)
+			items[i].data, items[i].err = fetchReceipt(reads, client, key, start, maxAge)
 		})
 	}
 	wg.Wait()
@@ -83,19 +89,39 @@ func lookupReceipts(ctx context.Context, expects, trusts []string, maxAge time.D
 	// available candidate at one instant before classifying any misses.
 	at := now()
 	missing := false
-	for _, item := range items {
-		if errors.Is(item.err, remote.ErrMiss) {
+	rows := make([]receiptObservation, len(items))
+	for i, item := range items {
+		row := &rows[i]
+		row.Key = keys[i]
+		var completed time.Time
+		err := item.err
+		if err == nil {
+			completed, err = item.verifier.Verify(item.data, at, maxAge)
+		}
+		switch {
+		case errors.Is(err, remote.ErrMiss):
 			missing = true
-			continue
-		}
-		if item.err != nil {
-			return item.err
-		}
-		if _, err := item.verifier.Verify(item.data, at, maxAge); err != nil {
-			return err
+			row.Status = "miss"
+		case err != nil:
+			if !observe {
+				return err
+			}
+			row.Status = "unavailable"
+		default:
+			row.Status = "verified"
+			age := at.Sub(completed).Milliseconds()
+			row.AgeMS = &age
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if observe {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(struct {
+			Observations []receiptObservation `json:"observations"`
+		}{rows})
+	}
+	if err := reads.Err(); err != nil {
 		return err
 	}
 	if len(keys) == 1 {
