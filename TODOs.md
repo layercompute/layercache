@@ -465,8 +465,11 @@ records the proposal; implementation and actual-device savings remain open.
   On the [original baseline](https://github.com/relayphone/relay/commit/a26dab0d5c8a8fb5c32ebe2dc486be0a366afed1),
   two fresh shared runs failed. The synthetic recorder needed to execute
   from a temporary directory mounted with `noexec` in the sandbox.
-  Repeat all groups with the checked-in test helper. Keep the sandbox
-  restrictions and require the complete reviewed inventory before signing.
+  The [checked-in helper](https://github.com/relayphone/relay/commit/9b80070b0a28189fb109562a76d80fc49626579f)
+  fixed the failure with the sandbox unchanged. All five groups matched
+  the independent inventory. The [mobile observer](docs/ci-optimization/relay-reuse-trial.md#qualify-the-mobile-observer)
+  was enabled on January 1 at 06:21 UTC. Verify fresh signed reads and
+  the full selection before crediting any avoided work.
 
   [PR-to-main comparison](docs/ci-optimization/check-attestations.md) through
   December 31 at 21:12 UTC found four agreements each for unit, tooling,
